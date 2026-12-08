@@ -1,6 +1,7 @@
 {
   "permissions": {
     "ask": [
+      "Bash(./bench.sh:*)",
       "Bash(./deploy.sh:*)",
       "Bash(git push:*)",
       "Bash(docker compose down:*)"

@@ -31,6 +31,7 @@ with `cd api && npm install` done once.
 ./format.sh            # format everything; ./format.sh --check is what CI runs
 ./docs.sh build        # strict MkDocs build, as the docs container does it
 ./verify.sh            # check the repo against architecture/model.yaml; --list lists checks
+./bench.sh             # compare the Core API's database work with main (docs/pages/benchmarking.md)
 docker compose up --build
 ```
 
@@ -58,6 +59,10 @@ and PR. **Every push to `main` deploys to production (EC2)**, so work on a branc
   hasn't run yet when it starts (`api/src/db/migrate.ts`). Add a new numbered file instead of
   editing an existing one. A migration that fails partway stops the Core API from starting
   (`docs/pages/operations.md`).
+- **A PR that changes the Core API or schema cites the CI benchmark.** Quote the first line of the
+  bot's comment, after checking its head SHA is the PR's latest commit. Never cite a local run or
+  retype numbers. Ask the user before running `./bench.sh`, adding to `bench/accepted.json` or
+  loosening the thresholds.
 - **The Core API's `/system` endpoints are a shared interface.** Other teams' testers call them
   per the course's API spec; don't change their paths or payloads.
 - **`architecture/model.yaml` is the source of truth for how the system fits together.** Change
