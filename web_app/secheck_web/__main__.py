@@ -53,7 +53,7 @@ def main() -> None:
     print(f"  Core API:     {settings.core_api_url}", flush=True)
     if settings.auth_mode == "dev":
         print(
-            "  Sign-in:      development placeholder (no passwords); do not expose publicly",
+            "  Sign-in:      proof-of-concept login plus a dev mode with no passwords; not secure",
             flush=True,
         )
     if app.missing_handlers:

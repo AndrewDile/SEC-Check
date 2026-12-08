@@ -24,6 +24,7 @@ from .validation import Spec, coerce_query
 from .web import Response, Router, json_response, parse_cookies, redirect, static_file
 
 SESSION_COOKIE = "secheck_session"  # matches securitySchemes.sessionCookie in the spec
+SIGN_IN_HEADER = "X-Sign-In"  # "password" in login mode; otherwise dev mode
 
 
 class WebApp:
@@ -122,21 +123,39 @@ class WebApp:
 
     # ------------------------------------------------------------------ helpers
     def _authenticate(self, headers: Any) -> User:
-        """Development auth: X-User header or secheck_session cookie (auth is TBD, gap G-6)."""
+        """The X-User header or secheck_session cookie names the user (gap G-6). In login mode
+        (X-Sign-In: password) they must still be authenticated in the Core API; in dev mode any
+        Core API user is accepted (or a settings.json user while the Core API is down)."""
         name = (headers.get("X-User") if headers else None) or parse_cookies(
             headers.get("Cookie") if headers else None
         ).get(SESSION_COOKIE)
         if not name:
             raise WebAppError("UNAUTHORIZED", "Sign in to continue.")
-        if name not in self.settings.users:
-            raise WebAppError("UNAUTHORIZED", f"Unknown user {name}.")
+        if (headers.get(SIGN_IN_HEADER) or "").lower() == "password":
+            return self._logged_in(name)
         try:
-            teams = self.ctx.memberships.teams_of(name)
-        except (
-            WebAppError
-        ):  # Core API unreachable: the request itself reports that if it needs Core
-            teams = []
+            teams = list(self.ctx.core.user_get(None, name).get("Teams") or [])
+        except WebAppError as exc:
+            if exc.error == "USER_DNE":
+                raise WebAppError("UNAUTHORIZED", f"Unknown user {name}.")
+            if name not in self.settings.users:
+                raise
+            teams = []  # Core API unreachable: the request itself reports that if it needs Core
         return User(name=name, teams=teams)
+
+    def _logged_in(self, name: str) -> User:
+        """Login mode: any Core API user who is still authenticated. Asking as that user (X-User)
+        also restarts their timeout in the Core API."""
+        CURRENT_USER.set(name)
+        try:
+            user = self.ctx.core.user_get(None, name)
+        except WebAppError as exc:
+            if exc.error in ("UPSTREAM_UNAVAILABLE", "TIMEOUT"):
+                raise
+            raise WebAppError("UNAUTHORIZED", "Log in to continue.")  # no such user any more
+        if not user.get("Authenticated"):
+            raise WebAppError("UNAUTHORIZED", "You have been logged out. Log in again.")
+        return User(name=name, teams=list(user.get("Teams") or []))
 
     @staticmethod
     def _parse_body(body: bytes) -> Any:

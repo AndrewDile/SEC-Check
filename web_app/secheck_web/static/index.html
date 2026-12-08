@@ -19,10 +19,16 @@
       <a href="#/dependencies" data-nav="dependencies" data-testid="nav-dependencies">Dependencies</a>
       <a href="#/teams" data-nav="teams" data-testid="nav-teams">Teams</a>
     </nav>
-    <label class="signin">
-      <span class="signin-label">Signed in as</span>
-      <select id="user-select" aria-label="Signed-in user" data-testid="user-select"></select>
-    </label>
+    <div class="signin">
+      <!-- Dev mode: pick who you are, no password -->
+      <label class="signin-dev" id="signin-dev" hidden>
+        <span class="signin-label">Signed in as</span>
+        <select id="user-select" aria-label="Signed-in user" data-testid="user-select"></select>
+      </label>
+      <!-- Login mode -->
+      <span id="signin-user" data-testid="signin-user" hidden>Signed in as <strong id="signed-in-user" data-testid="signed-in-user"></strong></span>
+      <button type="button" id="logout" data-testid="logout" hidden>Log out</button>
+    </div>
   </header>
   <div id="notice" data-testid="notice" class="notice" role="status" aria-live="polite" tabindex="-1" hidden></div>
   <!-- Announces changes that have no visible notice (e.g. "press again to confirm"). -->

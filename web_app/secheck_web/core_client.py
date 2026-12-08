@@ -412,3 +412,17 @@ class CoreClient:
 
     def user_get(self, steps, username: str) -> Dict[str, Any]:
         return self._post(PATH_USERS, {"Username": username, "Method": "GET"}, steps)
+
+    # Login mode (proof of concept). Auth_Hash is the password; the Core API stores only a hash.
+    def user_new(self, steps, username: str, password: str) -> Dict[str, Any]:
+        body = {"Username": username, "Method": "NEW", "Auth_Hash": password}
+        return self._post(PATH_USERS, body, steps)
+
+    def user_authenticate(self, steps, username: str, password: str) -> Dict[str, Any]:
+        """EXTENSION: the user, now authenticated; INVALID_DATA for any wrong username/password."""
+        body = {"Username": username, "Method": "AUTH", "Auth_Hash": password}
+        return self._post(PATH_USERS, body, steps)
+
+    def user_logout(self, steps, username: str) -> Dict[str, Any]:
+        """EXTENSION: sets the user's Authenticated to false."""
+        return self._post(PATH_USERS, {"Username": username, "Method": "LOGOUT"}, steps)

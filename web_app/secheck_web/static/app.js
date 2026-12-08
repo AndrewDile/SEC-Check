@@ -10,7 +10,10 @@
 "use strict";
 
 const BASE = "/webapp/v1";
-const state = { user: null, session: null, teams: [], users: [], enums: {}, logOpenFor: null, pendingNotice: null, firstRender: true };
+// mode: "password" (logged in through the login page; the Core API says whether the user is still
+// authenticated) or "dev" (pick a user, no password; everyone counts as logged in).
+const state = { user: null, session: null, teams: [], users: [], enums: {}, logOpenFor: null, pendingNotice: null, firstRender: true,
+                mode: "password" };
 const $ = (sel, root = document) => root.querySelector(sel);
 const $main = $("#main");
 const $notice = $("#notice");
@@ -62,6 +65,7 @@ const enc = encodeURIComponent;
 async function api(method, path, body) {
   const headers = { "Accept": "application/json" };
   if (state.user) headers["X-User"] = state.user;
+  if (state.mode === "password") headers["X-Sign-In"] = "password";
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res;
   try {
@@ -70,6 +74,15 @@ async function api(method, path, body) {
     throw Object.assign(new Error("The Web App is not reachable."), { data: { Error: "UPSTREAM_UNAVAILABLE", Message: "The Web App server is not reachable. Is run.py still running?" } });
   }
   const data = await res.json().catch(() => ({ Error: "UPSTREAM_UNAVAILABLE", Message: `Unexpected response (HTTP ${res.status}).` }));
+  if (res.status === 401 && state.user && state.mode === "password" && path !== "/logout") {
+    // Logged out or timed out in the Core API: back to the login page
+    state.user = null;
+    state.session = null;
+    store("secheck_user", undefined);
+    updateHeader();
+    route();
+    fail({ data }); // e.g. "You have been logged out. Log in again."
+  }
   if (!res.ok) throw Object.assign(new Error(data.Message || "Request failed"), { data, status: res.status });
   return data;
 }
@@ -131,11 +144,18 @@ async function init() {
   } catch (e) {
     state.enums = { Materiality: ["MATERIAL", "IMMATERIAL", "UNDECIDED"], Severity: ["HIGH", "MEDIUM", "LOW", "UNDECIDED", "RESOLVED"], Urgency: ["URGENT", "NOT_URGENT", "UNDECIDED", "RESOLVED"], Claim: ["CLAIMED", "UNCLAIMED"] };
   }
+  state.mode = recall("secheck_mode") === "dev" ? "dev" : "password";
   const select = $("#user-select");
   await loadUsers();
-  select.addEventListener("change", async () => { await signIn(select.value); route(); });
+  select.addEventListener("change", async () => { await signIn(select.value); updateHeader(); route(); });
+  $("#logout").addEventListener("click", logOut);
   const saved = recall("secheck_user");
-  if (saved && state.users.some(u => u.User === saved)) { select.value = saved; await signIn(saved); }
+  if (state.mode === "dev") {
+    if (saved && state.users.some(u => u.User === saved)) { select.value = saved; await signIn(saved); }
+  } else if (saved) {
+    await resumeLogin(saved);
+  }
+  updateHeader();
   checkHealth();
   window.addEventListener("hashchange", route);
   let resizeTimer;
@@ -176,6 +196,70 @@ async function signIn(name) {
   } catch (e) { fail(e); }
 }
 
+// ------------------------------------------------------------------ login mode
+/** Dev mode shows the user picker; login mode shows who is logged in. Log out whenever signed in. */
+function updateHeader() {
+  const dev = state.mode === "dev";
+  $("#signin-dev").hidden = !dev;
+  $("#signin-user").hidden = dev || !state.user;
+  $("#signed-in-user").textContent = state.user || "";
+  $("#logout").hidden = !state.user;
+}
+
+/** On page load: carry on as the user logged in before, if the Core API says they still are. */
+async function resumeLogin(name) {
+  state.user = name;
+  try {
+    state.session = await api("GET", "/session");
+    state.teams = (await api("GET", "/teams")).Teams;
+  } catch (_) {
+    state.user = null;
+    state.session = null;
+    store("secheck_user", undefined);
+  }
+}
+
+async function startLogin(s, message) {
+  state.mode = "password";
+  store("secheck_mode", "password");
+  state.user = s.User;
+  state.session = s;
+  store("secheck_user", s.User);
+  try { state.teams = (await api("GET", "/teams")).Teams; } catch (_) { state.teams = []; }
+  updateHeader();
+  state.pendingNotice = message;
+  navigate("#/incidents");
+}
+
+async function logOut() {
+  if (state.mode === "password") {
+    try { await api("POST", "/logout"); } catch (_) { /* logged out here regardless */ }
+  } else {
+    document.cookie = "secheck_session=; path=/; max-age=0";
+    $("#user-select").value = "";
+  }
+  state.user = null;
+  state.session = null;
+  store("secheck_user", undefined);
+  updateHeader();
+  state.pendingNotice = "Signed out.";
+  route();
+}
+
+/** Switch between login mode and dev mode on the sign-in page. */
+function setMode(mode) {
+  state.mode = mode;
+  store("secheck_mode", mode);
+  if (mode === "password") document.cookie = "secheck_session=; path=/; max-age=0";
+  updateHeader();
+  renderSignInForms();
+}
+
+function navigate(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
+}
+
 async function checkHealth() {
   const el = $("#core-status");
   try {
@@ -204,9 +288,57 @@ function route() {
 }
 
 function viewSignIn() {
-  $main.innerHTML = `<div class="empty" data-testid="signin-prompt"><h1>Choose who you are</h1>
-    <p>Pick a user in the top bar to start. Sign-in is a development stand-in until the team chooses an authentication method.</p></div>`;
+  $main.innerHTML = `<div class="auth" data-testid="signin-prompt"><h1>Sign in</h1>
+    <label class="auth-mode">Sign-in mode
+      <select id="auth-mode" data-testid="auth-mode">
+        <option value="password">Log in with a password</option>
+        <option value="dev">Dev mode: pick a user, no password</option>
+      </select></label>
+    <div id="signin-forms"></div></div>`;
+  const select = $("#auth-mode");
+  select.value = state.mode;
+  select.addEventListener("change", () => setMode(select.value));
+  renderSignInForms();
   settle("Sign in");
+}
+
+function renderSignInForms() {
+  const box = $("#signin-forms");
+  if (!box) return;
+  if (state.mode === "dev") {
+    box.innerHTML = `<p class="panel" data-testid="dev-mode-help">Pick a user in the top bar to start. Dev mode has no
+      passwords, so anyone can act as anyone: use it for development and testing only.</p>`;
+    return;
+  }
+  box.innerHTML = `
+    <section class="panel" aria-labelledby="login-heading">
+      <h2 id="login-heading">Log in</h2>
+      <form id="login-form" data-testid="login-form">
+        <label>Username <input name="Username" autocomplete="username" maxlength="64" required data-testid="login-username"></label>
+        <label>Password <input name="Password" type="password" autocomplete="current-password" required data-testid="login-password"></label>
+        <div class="actions"><button class="primary" data-testid="login-submit">Log in</button></div>
+      </form>
+    </section>
+    <section class="panel" aria-labelledby="register-heading">
+      <h2 id="register-heading">Create an account</h2>
+      <form id="register-form" data-testid="register-form">
+        <label>Username <input name="Username" autocomplete="username" maxlength="64" required data-testid="register-username"></label>
+        <label>Password <input name="Password" type="password" autocomplete="new-password" required data-testid="register-password"></label>
+        <label>Confirm password <input name="Confirm" type="password" autocomplete="new-password" required data-testid="register-confirm"></label>
+        <div class="actions"><button class="primary" data-testid="register-submit">Create account</button></div>
+      </form>
+    </section>`;
+  onSubmit($("#login-form"), async f => {
+    const s = await api("POST", "/login", { Username: f.Username.value.trim(), Password: f.Password.value });
+    await startLogin(s, `Signed in as ${s.User}.`);
+  });
+  onSubmit($("#register-form"), async f => {
+    if (f.Password.value !== f.Confirm.value) {
+      throw { data: { Error: "INVALID_DATA", Message: "The two passwords don't match." } };
+    }
+    const s = await api("POST", "/register", { Username: f.Username.value.trim(), Password: f.Password.value });
+    await startLogin(s, `Account created. Signed in as ${s.User}.`);
+  });
 }
 
 // ------------------------------------------------------------------ incidents list + intake
