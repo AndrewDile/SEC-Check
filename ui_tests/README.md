@@ -57,6 +57,7 @@ python -m playwright show-trace ui_tests/artifacts/<test name>.zip
 
 | File | Workflows |
 |---|---|
+| `test_login.py` | Proof-of-concept login: creating an account, mismatched passwords, logging in and staying logged in after a reload, logging out, wrong passwords and default users refused, being sent back to login after a logout elsewhere (on the next action and on refresh), dev mode, accessibility, and the `/login`, `/register`, `/logout` routes |
 | `test_signin_and_navigation.py` | Sign-in prompt, choosing a user, hidden service account, sign-in remembered, navigation, Core API status |
 | `test_incidents.py` | Reporting an incident (all fields, chosen ID, required description, cancel), long descriptions with "Show more", the incident list, opening by ID, unknown ID, editing details, unregistered dependency |
 | `test_tickets.py` | Logging a ticket, required details, updating (new version), full log of every version, notifying teams, claiming, audit entries |
@@ -85,8 +86,8 @@ Two checklist items still need a person:
 
 ## Writing more tests
 
-* Subclass `UITestCase` from `ui_base.py`. Each test starts signed in as
-  `alice` (CYBER1) on an empty database with the `TEAM_FIXTURE` teams; set `user = "bob"` on the class, or
+* Subclass `UITestCase` from `ui_base.py`. Each test switches the sign-in page to dev mode
+  and starts signed in as `alice` (CYBER1) on an empty database with the `TEAM_FIXTURE` teams; set `user = "bob"` on the class, or
   call `self.sign_in("bob")` mid-test. Users come from
   `web_app/config/settings.json`.
 * Find elements with `self.tid("<data-testid>")`. The attributes are in

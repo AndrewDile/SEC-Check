@@ -202,6 +202,10 @@ class UITestCase(unittest.TestCase):
         # Let the app finish starting up (it may be signing in the user remembered from
         # last time), then switch user and wait until the new user's teams have loaded.
         self.page.goto("/app/", wait_until="networkidle")
+        mode = self.tid("auth-mode")
+        if mode.count():  # on the login page: use dev mode, whose user picker is in the top bar
+            mode.select_option("dev")
+            expect(self.tid("user-select")).to_be_visible()
         select = self.tid("user-select")
         if select.input_value() != user:
             with self.page.expect_response(lambda r: r.url.endswith("/webapp/v1/teams")):
