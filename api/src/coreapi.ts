@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync } from 'node:crypto';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import { checkChannel, checkContact, maskAddress } from './contacts.js';
 import { current, runIn, SERVICE_ACTORS, UNKNOWN } from './context.js';
@@ -46,6 +46,9 @@ app.use(async (req, _res, next) => {
   const user = req.get('x-user');
   if (user !== undefined && !(await runIn({ scope, actor: UNKNOWN }, () => db.hasUser(user))))
     invalid(`Unknown user ${user}.`);
+  // Acting as a user who is still authenticated (/users AUTH) restarts their timeout
+  if (user !== undefined)
+    await runIn({ scope, actor: UNKNOWN }, () => db.extendAuthentication(user, authenticatedUntil()));
   runIn({ scope, actor: user ?? UNKNOWN, session }, next);
 });
 
@@ -184,6 +187,8 @@ function userOut(u: User, status?: string) {
     ...(u.contactAddress && { Contact: u.contactAddress }),
     Contact_Channel: u.contactChannel,
     Teams: u.teams,
+    Authenticated: u.authenticated,
+    ...(u.authenticatedUntil && { Authenticated_Until: u.authenticatedUntil.toISOString() }),
     ...(status && { Status: status }),
   };
 }
@@ -407,6 +412,20 @@ function credential(value: string) {
   return `scrypt$${salt.toString('hex')}$${scryptSync(value, salt, 32).toString('hex')}`;
 }
 
+// Proof-of-concept sign-in (/users AUTH and LOGOUT). Nothing requires it: it only records who is signed in, for
+// the web app to check. A user stays authenticated for AUTH_TIMEOUT_MINUTES after AUTH or their last request.
+const AUTH_TIMEOUT_MS = Number(process.env.AUTH_TIMEOUT_MINUTES ?? 30) * 60_000;
+const authenticatedUntil = () => new Date(Date.now() + AUTH_TIMEOUT_MS);
+
+// Constant time, and a user without a stored credential still costs one scrypt, so the time taken doesn't show
+// which usernames exist or have a password.
+function credentialMatches(value: string, stored: string | undefined) {
+  const [kind, saltHex = '', hashHex = ''] = (stored ?? '').split('$');
+  const valid = kind === 'scrypt' && saltHex.length === 32 && hashHex.length === 64;
+  const actual = scryptSync(value, valid ? Buffer.from(saltHex, 'hex') : Buffer.alloc(16), 32);
+  return valid && timingSafeEqual(actual, Buffer.from(hashHex, 'hex'));
+}
+
 // Users (contract v1.0.2): who can act through X-User. Contact is kept as profile information only: notices go
 // to teams (/teams ADD_CONTACT), not to users. Add them
 // to teams with /teams ADD_USER. GET, LIST, Display_Name and Contact_Channel are extensions. The service actors
@@ -416,6 +435,19 @@ app.post('/users', async (req, res) => {
   if (b.Method === 'LIST')
     return res.json({ Users: (await db.listUsers()).map((u) => userOut(u)), Status: 'Users Listed' });
   const name = username(b.Username);
+  if (b.Method === 'AUTH') {
+    const given = typeof b.Auth_Hash === 'string' && b.Auth_Hash.length <= 1024 ? b.Auth_Hash : '';
+    if (!credentialMatches(given, await db.getCredential(name)) || !given) {
+      await db.logEvent(undefined, 'USER_AUTH_FAILED', { username: name });
+      invalid('Invalid username or password');
+    }
+    await db.setAuthenticated(name, authenticatedUntil());
+    return res.json(userOut(await db.getUser(name), 'Authenticated'));
+  }
+  if (b.Method === 'LOGOUT') {
+    await db.setAuthenticated(name, null);
+    return res.json({ Username: name, Status: 'Logged out' });
+  }
   const authHash = optionalText(b.Auth_Hash, 'Auth_Hash', 1024);
   const fields = {
     displayName: optionalText(b.Display_Name, 'Display_Name', 255),
@@ -437,7 +469,7 @@ app.post('/users', async (req, res) => {
       await db.removeUser(name);
       return res.json({ Username: name, Status: 'Removed' });
     default:
-      invalid('Method must be one of NEW, EDIT, GET, REMOVE, LIST.');
+      invalid('Method must be one of NEW, EDIT, GET, REMOVE, LIST, AUTH, LOGOUT.');
   }
 });
 

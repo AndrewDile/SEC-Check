@@ -72,6 +72,8 @@ export interface User {
   contactChannel: string;
   contactAddress?: string;
   teams: string[];
+  authenticated: boolean; // signed in with /users AUTH, not logged out, and authenticatedUntil not yet passed
+  authenticatedUntil?: Date; // set while authenticated
 }
 
 export interface UserFields {
@@ -144,6 +146,9 @@ export interface Database {
   createUser(user: { username: string } & UserFields): Promise<User>; // USER_EXISTS
   editUser(username: string, changes: UserFields): Promise<User>; // USER_DNE
   getUser(username: string): Promise<User>; // USER_DNE
+  getCredential(username: string): Promise<string | undefined>; // the stored auth_hash; undefined if none or no user
+  setAuthenticated(username: string, until: Date | null): Promise<void>; // USER_DNE; null logs the user out
+  extendAuthentication(username: string, until: Date): Promise<void>; // only while still authenticated; never fails
   removeUser(username: string): Promise<void>; // USER_DNE
   listUsers(): Promise<User[]>;
   hasUser(username: string): Promise<boolean>;

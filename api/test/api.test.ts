@@ -634,6 +634,7 @@ describe.skipIf(!API)('Core API pod contract', () => {
         Contact: 'erin@example.com',
         Contact_Channel: 'email',
         Teams: [],
+        Authenticated: false,
         Status: 'Created',
       });
       await post('/teams', { Team_Name: 'CYBER2', Method: 'ADD_USER', Username: 'erin' });
@@ -663,6 +664,71 @@ describe.skipIf(!API)('Core API pod contract', () => {
       expectError(await users({ Username: '', Method: 'NEW', Auth_Hash: 'h' }), 'INVALID_DATA');
       expectError(await users({ Username: 'x', Method: 'NEW', Auth_Hash: 'h', Contact: 5 }), 'INVALID_DATA');
       expectError(await users({ Username: 'ghost', Method: 'EDIT' }), 'USER_DNE');
+    });
+
+    describe('AUTH and LOGOUT', () => {
+      const PASSWORD = 'correct-horse-1';
+      const auth = (name: string, password?: unknown) => users({ Username: name, Method: 'AUTH', Auth_Hash: password });
+      const status = async (name: string) => (await users({ Username: name, Method: 'GET' })).body;
+      const asUser = (name: string) => post('/incidents', { Method: 'LIST' }, { 'x-user': name });
+
+      it('starts every user unauthenticated', async () => {
+        await users({ Username: 'gina', Method: 'NEW', Auth_Hash: PASSWORD });
+        for (const name of ['gina', 'alice']) {
+          expect((await status(name)).Authenticated).toBe(false);
+          expect((await status(name)).Authenticated_Until).toBeUndefined();
+        }
+      });
+
+      it('authenticates with the right password, for 30 minutes', async () => {
+        await users({ Username: 'hana', Method: 'NEW', Auth_Hash: PASSWORD });
+        const r = await auth('hana', PASSWORD);
+        expect(r.body).toMatchObject({ Username: 'hana', Authenticated: true, Status: 'Authenticated' });
+        expect(JSON.stringify(r.body)).not.toMatch(/scrypt|Auth_Hash|horse/);
+        expect(Date.parse(r.body.Authenticated_Until) - Date.now()).toBeGreaterThan(29 * 60_000);
+        expect((await status('hana')).Authenticated).toBe(true);
+      });
+
+      it('gives one INVALID_DATA for any failure, and a failure keeps the user signed in', async () => {
+        await users({ Username: 'ivan', Method: 'NEW', Auth_Hash: PASSWORD });
+        await auth('ivan', PASSWORD);
+        const attempts: [string, unknown][] = [
+          ['ivan', 'wrong-password'],
+          ['ivan', undefined],
+          ['nobody', PASSWORD],
+          ['alice', PASSWORD], // a default user: no password, so only usable through the web app's dev mode
+        ];
+        for (const [name, password] of attempts) {
+          const r = await auth(name, password);
+          expectError(r, 'INVALID_DATA');
+          expect(r.body.Message).toBe('Invalid username or password');
+        }
+        expect((await status('ivan')).Authenticated).toBe(true); // a failed attempt doesn't log out
+      });
+
+      it('logs out, and logging out again is fine', async () => {
+        await users({ Username: 'june', Method: 'NEW', Auth_Hash: PASSWORD });
+        await auth('june', PASSWORD);
+        expect((await users({ Username: 'june', Method: 'LOGOUT' })).body).toEqual({
+          Username: 'june',
+          Status: 'Logged out',
+        });
+        expect(await status('june')).toMatchObject({ Authenticated: false });
+        expect((await status('june')).Authenticated_Until).toBeUndefined();
+        expect((await users({ Username: 'june', Method: 'LOGOUT' })).status).toBe(200);
+        expectError(await users({ Username: 'nobody', Method: 'LOGOUT' }), 'USER_DNE');
+      });
+
+      it('restarts the countdown on each request made as the user, but not after logging out', async () => {
+        await users({ Username: 'kai', Method: 'NEW', Auth_Hash: PASSWORD });
+        const first = (await auth('kai', PASSWORD)).body.Authenticated_Until;
+        await new Promise((r) => setTimeout(r, 20));
+        await asUser('kai');
+        expect(Date.parse((await status('kai')).Authenticated_Until)).toBeGreaterThan(Date.parse(first));
+        await users({ Username: 'kai', Method: 'LOGOUT' });
+        await asUser('kai');
+        expect((await status('kai')).Authenticated).toBe(false);
+      });
     });
   });
 
