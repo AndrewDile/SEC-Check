@@ -13,6 +13,7 @@
 | Worker unit tests | `ingestion_worker/tests/test_matching.py`, `test_worker.py` | 31 | Nothing. The Core API and feeds are faked |
 | Notifier unit tests | `notification_service/tests/` | 22 | Nothing. The Core API, SMTP and the Slack and Teams webhooks are faked |
 | Worker and notifier end-to-end tests | `ingestion_worker/tests/test_e2e.py` | 6 | The whole stack with the worker and notifier, reading `mock_feeds.py` and emailing [Mailpit](https://mailpit.axllent.org/), a fake mail server (`docker-compose.e2e.yml`). Skips unless `E2E_SYSTEM_URL` is set; the email test also needs `E2E_MAILPIT_URL` |
+| Benchmark rule tests | `bench/tests/` | 18 | Nothing |
 | Cross-team suite | `tester/secheck_tester/suite.py` | 72 | The whole stack. Run through the tester against `/system` |
 | Web app UI and API tests | `ui_tests/` | 126 | The whole stack, through Caddy, and Playwright. Run by hand, not in CI. Prints the web app's code coverage at the end (see `ui_tests/README.md`) |
 
@@ -74,8 +75,8 @@ the same measuring through their own test session (see `ui_tests/README.md`).
 
 ## Performance
 
-`./test.sh` doesn't measure performance. A separate workflow compares each PR's database work with
-its base: see [Benchmarking](benchmarking.md).
+`./test.sh` doesn't measure performance. A separate workflow compares each PR's database work and
+timings with its base: see [Benchmarking](benchmarking.md).
 
 ## CI (`.github/workflows/ci.yml`)
 

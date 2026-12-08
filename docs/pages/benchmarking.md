@@ -1,11 +1,10 @@
 # Benchmarking
 
-The benchmark compares how much database work the Core API does on your change with what it did on
-the base commit. It passes when no operation got more expensive. There are no fixed budgets.
+The benchmark compares the Core API on your change with the base commit: how much database work each
+operation does, and how long it takes. It passes when no operation got more expensive. There are no
+fixed budgets.
 
-It measures work, not time: **latency isn't measured yet.**
-
-## What's measured
+## Database work
 
 For each operation, averaged over 5 requests:
 
@@ -21,20 +20,46 @@ gives the same numbers on any machine.
 The operations are listed in `bench/workload.py`: reading, creating and editing incidents and
 tickets, Form 8-K, logs, teams, users, dependencies and the notifier.
 
+## Timings
+
+Both stacks run at once on the same machine, so the times are compared with each other and never with
+a stored number.
+
+- **Rounds:** one to warm up, then 9 measured, each from freshly seeded data.
+- **Samples:** in each round, 20 requests per side per operation, one at a time. The sides take turns
+  in blocks of 5, so anything that slows the machine hits both.
+- **Ratio:** each round gives head's median time divided by base's.
+
+An operation is **slower** when all of these hold, and still do when it's timed a second time:
+
+- the median ratio over the rounds is above 1.20,
+- the median difference is above 2 ms,
+- at least 8 of the 9 ratios are above 1.10.
+
+**Faster** is the mirror of the first three. Anything else counts as the same speed.
+
+`/health`, which touches no database, is timed as a control. If it differs between the sides by more
+than 1.15 times and 0.3 ms, the machine was too noisy: no timing is judged and the run is
+`INCONCLUSIVE`. Run it again. Database work is still compared, and a regression there still fails.
+
+The times are for comparison only. They come from a CI runner or your machine, not production.
+
 ## Verdicts
 
 | Verdict | Meaning |
 |---|---|
-| `UNCHANGED`, `IMPROVED` | No more work than the base |
-| `REGRESSED` | More work than the base |
+| `UNCHANGED` | The same work and speed as the base |
+| `IMPROVED` | Less work, or faster, and nothing worse |
+| `REGRESSED` | More work, or slower |
 | `FAILED` | The base answers this request and your change doesn't |
 | `ACCEPTED` | A regression this change declares (below) |
 | `NO BASELINE` | Your change answers this request and the base doesn't, so there's nothing to compare |
 | `ERROR` | Neither side answers it |
 
 The run's result is `FAIL` with any `REGRESSED` or `FAILED`, else `ERROR` with any `ERROR`, else
-`PASS`. It's `SKIPPED` when nothing under `api/`, `db/`, `docker-compose.yml`, `.env.example` or the
-benchmark changed. The command exits 0 for `PASS` and `SKIPPED`, 1 for `FAIL` and 2 for `ERROR`.
+`INCONCLUSIVE` if the timings couldn't be trusted, else `PASS`. It's `SKIPPED` when nothing under `api/`, `db/`, `docker-compose.yml`, `.env.example` or the
+benchmark changed. The command exits 0 for `PASS`
+and `SKIPPED`, 1 for `FAIL`, and 2 for `ERROR` and `INCONCLUSIVE`.
 
 ## In CI, and citing a result
 
@@ -59,9 +84,11 @@ Benchmark: PASS | head <sha> vs base <sha> | <run URL>
 ```bash
 ./bench.sh                 # compare the working tree with where HEAD left origin/main
 ./bench.sh --base HEAD     # compare only your uncommitted changes
+./bench.sh --counts-only   # database work only, much quicker
 ```
 
-It needs Docker, Python and git, and takes about a minute once the images are cached. It builds two
+It needs Docker, Python and git. Once the images are cached it takes about 3 minutes, or 1 with
+`--counts-only`; confirming a slowdown adds a little. It builds two
 throwaway stacks (database and Core API only), `sec-check-bench-base` and `sec-check-bench-head`, on
 ports 28080, 28081, 23306 and 23307, and removes them afterwards. It reads `.env.example`, never
 `.env`. If a run is killed outright, remove what's left with
@@ -82,7 +109,8 @@ A change that needs the extra work says so in `bench/accepted.json`:
 ]
 ```
 
-`metric` is `statements` or `rows`, and `max` is the highest new value per request that's accepted.
+`metric` is `statements`, `rows` or `latency`. `max` is the highest value that's accepted: the new
+number per request for `statements` and `rows`, and head's time divided by base's for `latency`.
 An entry counts only in the change that adds it. Once merged it's ignored, so it can't hide a later
 regression, and old entries can be deleted.
 
