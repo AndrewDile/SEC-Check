@@ -31,7 +31,7 @@ with `cd api && npm install` done once.
 ./format.sh            # format everything; ./format.sh --check is what CI runs
 ./docs.sh build        # strict MkDocs build, as the docs container does it
 ./verify.sh            # check the repo against architecture/model.yaml; --list lists checks
-./bench.sh             # compare the Core API's database work with main (docs/pages/benchmarking.md)
+./bench.sh             # compare the Core API's work and speed with main (docs/pages/benchmarking.md)
 docker compose up --build
 ```
 

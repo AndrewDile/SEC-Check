@@ -1,5 +1,6 @@
 """One throwaway compose stack (db and api) built from a copy of the repo."""
 
+import http.client
 import json
 import os
 import subprocess
@@ -45,7 +46,9 @@ class Stack:
     def __init__(self, side: str, tree: Path, api_port: int, db_port: int):
         self.side = side
         self.project = "sec-check-bench-" + side
+        self.api_port = api_port
         self.url = "http://127.0.0.1:%d" % api_port
+        self.connection: Optional[http.client.HTTPConnection] = None
         self.env = compose_env(tree, BENCH_API_PORT=str(api_port), DB_HOST_PORT=str(db_port))
         self.command = [
             "docker",
@@ -110,6 +113,31 @@ class Stack:
                 return response.status, response.read().decode()
         except urllib.error.HTTPError as e:
             return e.code, e.read().decode()
+
+    def connect(self) -> None:
+        """A fresh keep-alive connection for timed requests, so connecting isn't timed.
+
+        Call it before each short run of them: the API closes a connection left idle.
+        """
+        if self.connection:
+            self.connection.close()
+        self.connection = http.client.HTTPConnection("127.0.0.1", self.api_port, timeout=30)
+        self.connection.connect()
+
+    def timed(
+        self,
+        method: str,
+        path: str,
+        body: Optional[Dict[str, Any]],
+        headers: Dict[str, str],
+    ) -> Tuple[int, str, float]:
+        """Status, body and milliseconds, over the connection from connect()."""
+        data = None if body is None else json.dumps(body).encode()
+        started = time.perf_counter()
+        self.connection.request(method, path, data, {"content-type": "application/json", **headers})
+        response = self.connection.getresponse()
+        text = response.read().decode()
+        return response.status, text, (time.perf_counter() - started) * 1000
 
     def sql(self, statements: str) -> str:
         """Run SQL as MySQL's root, inside the db container."""

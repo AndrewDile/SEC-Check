@@ -54,6 +54,54 @@ class Acceptances(unittest.TestCase):
         self.assertEqual(compare.new_acceptances([self.ENTRY], [self.ENTRY]), [])
 
 
+def rounds(ms, count=9):
+    return [ms] * count
+
+
+class Latency(unittest.TestCase):
+    def change(self, base, head):
+        return compare.judge_latency(base, head)["change"]
+
+    def test_slower_needs_ratio_and_milliseconds(self):
+        self.assertEqual(self.change(rounds(20), rounds(30)), "SLOWER")
+        self.assertEqual(self.change(rounds(20), rounds(23)), "SAME")  # 1.15x
+        self.assertEqual(self.change(rounds(3), rounds(4.5)), "SAME")  # 1.5 ms
+
+    def test_slower_needs_almost_every_round(self):
+        self.assertEqual(self.change(rounds(20), rounds(30, 8) + [20]), "SLOWER")
+        self.assertEqual(self.change(rounds(20), rounds(30, 7) + [20, 20]), "SAME")
+
+    def test_faster(self):
+        self.assertEqual(self.change(rounds(30), rounds(20)), "FASTER")
+
+    def test_control(self):
+        self.assertFalse(compare.noisy(rounds(0.5), rounds(0.7)))  # a big ratio, but jitter
+        self.assertTrue(compare.noisy(rounds(1), rounds(1.5)))
+        self.assertTrue(compare.noisy(rounds(1.5), rounds(1)))
+
+    def verdict(self, base, head, base_ms, head_ms, accepted=()):
+        results = compare.compare({"op": base}, {"op": head}, list(accepted))
+        timing = compare.judge_latency(rounds(base_ms), rounds(head_ms))
+        compare.add_latency(results, {"op": timing}, list(accepted))
+        return results[0]["verdict"]
+
+    def test_combines_with_counts(self):
+        self.assertEqual(self.verdict(side(), side(), 20, 30), "REGRESSED")
+        self.assertEqual(self.verdict(side(3), side(2), 20, 30), "REGRESSED")
+        self.assertEqual(self.verdict(side(3), side(4), 30, 20), "REGRESSED")
+        self.assertEqual(self.verdict(side(), side(), 30, 20), "IMPROVED")
+
+    def test_accepting_a_slowdown(self):
+        entry = {"operation": "op", "metric": "latency", "max": 1.6, "reason": "hashes more"}
+        self.assertEqual(self.verdict(side(), side(), 20, 30, [entry]), "ACCEPTED")
+        self.assertEqual(self.verdict(side(), side(), 20, 40, [entry]), "REGRESSED")
+        self.assertEqual(self.verdict(side(3), side(4), 20, 30, [entry]), "REGRESSED")
+
+    def test_a_noisy_run_is_not_a_pass(self):
+        results = compare.compare({"op": side()}, {"op": side()}, [])
+        self.assertEqual(compare.overall(results, inconclusive=True), "INCONCLUSIVE")
+
+
 class Report(unittest.TestCase):
     def results(self, head):
         return compare.compare({"op": side()}, {"op": head}, [])

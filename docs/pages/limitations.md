@@ -103,13 +103,16 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
 
 ## Benchmarking
 
-- **No timings.** Only SQL statements and rows examined are compared, so a change that is slower in
-  the Core API's own code passes.
+- **Small slowdowns pass.** A time has to be 20% and 2 ms worse to count. Most operations take under
+  10 ms, so for them only a large change shows.
+- **Not production.** Times come from a CI runner with MySQL not waiting for the disk on each commit,
+  not from the small production server.
 - **No concurrency.** Requests are sent one at a time, so lock contention (such as on the audit
   chain's head row) doesn't show.
 - **Part of the API.** `/ingest/*`, `/notif/*`, `/reset`, `/test/*` and the delete, remove and
   contact methods aren't measured, nor are the other services.
-- **Small steps add up.** With no fixed budgets, rows examined can grow by under 10% a PR unnoticed.
+- **Small steps add up.** With no fixed budgets, rows examined and times can grow a little with
+  every PR unnoticed.
 - **A PR runs its own benchmark.** It warns when the benchmark changed; review is the guard.
 
 ## Operations
