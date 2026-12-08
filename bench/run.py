@@ -4,6 +4,7 @@ Exit code 0: no regression. 1: regression. 2: the benchmark could not run.
 """
 
 import argparse
+import http.client
 import json
 import os
 import signal
@@ -21,7 +22,7 @@ ACCEPTED = "bench/accepted.json"
 # A change outside these can't change what the Core API does with the database
 RELEVANT = ["api", "db", "docker-compose.yml", ".env.example"]
 HARNESS = ["bench", "bench.sh", ".github/workflows/bench.yml"]
-EXIT_CODES = {"PASS": 0, "SKIPPED": 0, "FAIL": 1, "ERROR": 2}
+EXIT_CODES = {"PASS": 0, "SKIPPED": 0, "FAIL": 1, "ERROR": 2, "INCONCLUSIVE": 2}
 
 
 def git(*args: str) -> str:
@@ -53,13 +54,43 @@ def accepted_in(tree: Path) -> List[Dict]:
     entries = json.loads(path.read_text(encoding="utf-8"))
     for entry in entries:
         missing = {"operation", "metric", "max", "reason"} - set(entry)
-        if missing or entry["metric"] not in ("statements", "rows"):
+        if missing or entry["metric"] not in ("statements", "rows", "latency"):
             raise StackError("bad entry in %s: %s" % (ACCEPTED, json.dumps(entry)))
     return entries
 
 
-def run_stacks(base_tree: Path) -> Tuple[List[Dict], str]:
-    """The results, and why head couldn't be measured if it couldn't."""
+def timings(stacks: List[Stack], names: List[str]) -> Tuple[Dict[str, Dict], bool]:
+    """Each operation's timing verdict, and whether the machine was too noisy to trust them."""
+
+    def once(wanted: List[str]):
+        measured = workload.time_operations(stacks, wanted)
+        control = measured.pop(workload.CONTROL)
+        judged = {}
+        for name, result in measured.items():
+            errors = result.get("errors", {})
+            if "head" in errors:
+                judged[name] = {"error": errors["head"]}
+            elif not errors:
+                judged[name] = compare.judge_latency(result["base"], result["head"])
+                judged[name]["rounds"] = {side: result[side] for side in ("base", "head")}
+        return judged, compare.noisy(control["base"], control["head"])
+
+    judged, noisy = once(names)
+    slower = [name for name, t in judged.items() if t.get("change") == "SLOWER"]
+    if slower and not noisy:
+        print("timing again to confirm: %s" % ", ".join(slower), file=sys.stderr)
+        again, noisy = once(slower)
+        for name in slower:
+            if again.get(name, {}).get("change") != "SLOWER":
+                judged[name]["change"] = "SAME"
+    if noisy:
+        for timing in judged.values():
+            timing["change"] = "SAME"
+    return judged, noisy
+
+
+def run_stacks(base_tree: Path, counts_only: bool) -> Tuple[List[Dict], str, bool]:
+    """The results, anything to say about them, and whether the timings are inconclusive."""
     accepted = compare.new_acceptances(accepted_in(ROOT), accepted_in(base_tree))
     stacks = [Stack("base", base_tree, 28080, 23306), Stack("head", ROOT, 28081, 23307)]
     for stack in stacks:
@@ -70,6 +101,8 @@ def run_stacks(base_tree: Path) -> Tuple[List[Dict], str]:
             )
     measured = {}
     head_error = ""
+    latency: Dict[str, Dict] = {}
+    noisy = False
     try:
         for stack in stacks:
             print("%s: starting, seeding and measuring..." % stack.side, file=sys.stderr)
@@ -86,23 +119,41 @@ def run_stacks(base_tree: Path) -> Tuple[List[Dict], str]:
                 head_error = "Head didn't start or seed:\n\n```\n%s\n```" % str(e)[-2000:]
                 failed = {"ok": False, "error": "not measured"}
                 measured["head"] = {op.name: failed for op in workload.OPERATIONS}
+            else:
+                workload.end_session(stack, headers)
+        if not counts_only and not head_error:
+            both = [
+                name
+                for name, result in measured["head"].items()
+                if result["ok"] and measured["base"][name]["ok"]
+            ]
+            latency, noisy = timings(stacks, both)
     finally:
         for stack in stacks:
             try:
                 stack.down()
             except StackError as e:
                 print("Couldn't remove %s: %s" % (stack.project, e), file=sys.stderr)
-    return compare.compare(measured["base"], measured["head"], accepted), head_error
+    results = compare.compare(measured["base"], measured["head"], accepted)
+    compare.add_latency(results, latency, accepted)
+    note = head_error
+    if noisy:
+        note = (
+            "The machine was too noisy to compare timings: the control request differed between "
+            "the sides. Counts are still valid. Run it again."
+        )
+    return results, note, noisy
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="./bench.sh",
-        description="Compare the Core API's database work with a base commit.",
+        description="Compare the Core API's database work and speed with a base commit.",
     )
     parser.add_argument("--base", metavar="REF", help="default: where HEAD left origin/main")
     parser.add_argument("--json", metavar="FILE", help="also save the results as JSON")
     parser.add_argument("--markdown", metavar="FILE", help="also save the report as Markdown")
+    parser.add_argument("--counts-only", action="store_true", help="skip the timings: much quicker")
     parser.add_argument(
         "--skip-unchanged", action="store_true", help="do nothing if the Core API is unchanged"
     )
@@ -136,10 +187,10 @@ def main(argv=None) -> int:
         else:
             with tempfile.TemporaryDirectory(prefix="sec-check-bench-") as temp:
                 export(base_sha, Path(temp))
-                results, head_error = run_stacks(Path(temp))
-            message = "\n\n".join(m for m in (message, head_error) if m)
-            verdict = compare.overall(results)
-    except (StackError, ValueError, OSError) as e:
+                results, note, noisy = run_stacks(Path(temp), args.counts_only)
+            message = "\n\n".join(m for m in (message, note) if m)
+            verdict = compare.overall(results, noisy)
+    except (StackError, workload.SeedError, http.client.HTTPException, ValueError, OSError) as e:
         verdict, message = "ERROR", "The benchmark could not run:\n\n```\n%s\n```" % e
     except KeyboardInterrupt:
         print("Interrupted.", file=sys.stderr)
