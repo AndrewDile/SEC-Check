@@ -101,6 +101,17 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
 - **Testers must send `X-Session-ID`.** A tester that names its session another way works on the
   real data until its header is added to `SESSION_HEADERS`.
 
+## Benchmarking
+
+- **No timings.** Only SQL statements and rows examined are compared, so a change that is slower in
+  the Core API's own code passes.
+- **No concurrency.** Requests are sent one at a time, so lock contention (such as on the audit
+  chain's head row) doesn't show.
+- **Part of the API.** `/ingest/*`, `/notif/*`, `/reset`, `/test/*` and the delete, remove and
+  contact methods aren't measured, nor are the other services.
+- **Small steps add up.** With no fixed budgets, rows examined can grow by under 10% a PR unnoticed.
+- **A PR runs its own benchmark.** It warns when the benchmark changed; review is the guard.
+
 ## Operations
 
 - **The health checks don't look far.**

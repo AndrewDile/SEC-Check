@@ -1,0 +1,57 @@
+# Compare each PR's Core API with its base (docs/pages/benchmarking.md). Separate from ci.yml, so it
+# never holds up a deploy. A manual run compares a branch with itself, to check the numbers are stable.
+name: Benchmark
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write   # for the result comment
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BENCH_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2   # a PR is checked out as a merge commit, and its first parent is the base
+      - name: Benchmark
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args="--base HEAD^1 --skip-unchanged"; else args="--base HEAD"; fi
+          ./bench.sh $args --markdown "$RUNNER_TEMP/bench.md" --json "$RUNNER_TEMP/bench.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: benchmark
+          path: ${{ runner.temp }}/bench.json
+          if-no-files-found: ignore
+      - name: Comment on the PR
+        # A fork's token can't write; its result is still in the job summary
+        if: >-
+          !cancelled() && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          report="$RUNNER_TEMP/bench.md"
+          # Replace an older result even if this run died before writing one
+          [ -f "$report" ] || printf '<!-- sec-check-bench -->\n**Benchmark: ERROR | head %s** (no report; see the run)\n' \
+            "${BENCH_HEAD_SHA:0:12}" >"$report"
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sec-check-bench -->"))) | .id' \
+            | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$report" >/dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$report" >/dev/null
+          fi

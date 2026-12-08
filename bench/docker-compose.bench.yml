@@ -1,0 +1,20 @@
+# Added on top of docker-compose.yml for the benchmark's two throwaway stacks (db and api only).
+services:
+  api:
+    ports:
+      - "127.0.0.1:${BENCH_API_PORT}:3001"   # no Caddy: the benchmark calls the API directly
+    environment:
+      # No other service is up, so don't spend time trying to reach them
+      WORKER_URL: ""
+      NOTIFIER_URL: ""
+      WEB_APP_INTERNAL_URL: ""
+    restart: "no"
+
+  db:
+    # Stats are recalculated only by the benchmark's ANALYZE, so query plans don't change mid-run
+    # The history keeps one row per statement, which is what the benchmark counts
+    command: >-
+      --disable-log-bin --innodb-stats-auto-recalc=OFF
+      --performance-schema-consumer-events-statements-history-long=ON
+      --performance-schema-events-statements-history-long-size=10000
+    restart: "no"
