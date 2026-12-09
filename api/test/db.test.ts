@@ -268,6 +268,27 @@ describe.skipIf(!enabled)('MySqlDb', () => {
   });
 
   describe('users and team members', () => {
+    it('authenticates a user until a time, extends it while still valid, and logs out', async () => {
+      await db.createUser({ username: 'erin', authHash: 'scrypt$stored' });
+      expect(await db.getCredential('erin')).toBe('scrypt$stored');
+      expect(await db.getCredential('nobody')).toBeUndefined();
+      expect((await db.getUser('erin')).authenticated).toBe(false);
+      const soon = new Date(Date.now() + 60_000);
+      await db.setAuthenticated('erin', soon);
+      expect(await db.getUser('erin')).toMatchObject({ authenticated: true, authenticatedUntil: soon });
+      const later = new Date(Date.now() + 120_000);
+      await db.extendAuthentication('erin', later);
+      expect((await db.getUser('erin')).authenticatedUntil).toEqual(later);
+      await db.setAuthenticated('erin', new Date(Date.now() - 1000)); // timed out
+      expect((await db.getUser('erin')).authenticated).toBe(false);
+      await db.extendAuthentication('erin', later); // nothing to extend once it has run out
+      expect((await db.getUser('erin')).authenticated).toBe(false);
+      await db.setAuthenticated('erin', soon);
+      await db.setAuthenticated('erin', null); // logged out
+      expect((await db.getUser('erin')).authenticated).toBe(false);
+      expect(await dbError(db.setAuthenticated('nobody', soon))).toBe('USER_DNE');
+    });
+
     it('restores the default users, in no teams, on reset', async () => {
       await db.reset();
       expect((await db.listUsers()).map((u) => u.username).sort()).toEqual([

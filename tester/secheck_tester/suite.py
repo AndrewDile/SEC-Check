@@ -3,7 +3,8 @@
 T-01..T-40 are the original tester suite. T-41..T-54 are ported from the Web
 App team's mock-Core test suite ("Web Dev/tests"): the checks from it that a
 client can observe through the Core API alone. T-71..T-75 cover more of the spec's methods
-and inputs (/users EDIT, ticket EDIT fields, malformed bodies). /notifier is not in the shared
+and inputs (/users EDIT, ticket EDIT fields, malformed bodies). T-76..T-81 cover /users GET,
+AUTH and LOGOUT (reading a user, logging in and out, wrong passwords, password changes). /notifier is not in the shared
 spec, so its tests (T-27..T-32, T-41, T-42, T-44) were removed; the other IDs
 are unchanged so reports stay comparable. T-55..T-70 cover the /teams and
 /users paths (creating teams and users, memberships, and using new teams on tickets).
@@ -981,6 +982,129 @@ def t75(ctx: Context):
     return "A number or string where the spec wants another type is rejected (%d fields)." % len(
         checks
     )
+
+
+# ====================================================================== /users GET, AUTH and LOGOUT
+WRONG_AUTH_HASH = AUTH_HASH + "-wrong"
+
+
+def user_details(ctx: Context, name: str) -> Dict[str, Any]:
+    """GET a user and check the shared fields: Username, Teams (a list) and Authenticated (a bool)."""
+    body = expect_ok(ctx.user("GET", name), "User Received")
+    expect_field(body, "Username", name)
+    if not isinstance(field(body, "Teams"), list):
+        raise Fail("/users GET: Teams should be a list of team names, got %r." % (body["Teams"],))
+    if not isinstance(field(body, "Authenticated"), bool):
+        raise Fail(
+            "/users GET: Authenticated should be true or false, got %r." % (body["Authenticated"],)
+        )
+    if "Auth_Hash" in body:
+        raise Fail("/users GET returned the Auth_Hash; it should never be sent back.")
+    return body
+
+
+@test("T-76", "Read a user (/users GET)", ("AC-04",), db=True)
+def t76(ctx: Context):
+    name, team = ctx.username("get"), ctx.teams[0]
+    expect_ok(ctx.user("NEW", name, Auth_Hash=AUTH_HASH), "Created")
+    body = user_details(ctx, name)
+    expect_field(body, "Teams", [])
+    expect_field(body, "Authenticated", False)  # a new user hasn't logged in
+    expect_ok(ctx.team("ADD_USER", team, Username=name), "User added")
+    expect_field(user_details(ctx, name), "Teams", [team])
+    expect_error(ctx.user("GET", ctx.username("never-created")), "USER_DNE")
+    expect_ok(ctx.user("REMOVE", name), "Removed")
+    return (
+        "GET shows %s's teams and that they aren't authenticated; unknown user is USER_DNE." % name
+    )
+
+
+@test("T-77", "Authenticate a user (/users AUTH)", ("AC-04",), db=True)
+def t77(ctx: Context):
+    name = ctx.username("auth")
+    expect_ok(ctx.user("NEW", name, Auth_Hash=AUTH_HASH), "Created")
+    body = expect_ok(ctx.user("AUTH", name, Auth_Hash=AUTH_HASH), "Authenticated")
+    expect_field(body, "Username", name)
+    expect_field(body, "Authenticated", True)
+    if "Auth_Hash" in body:
+        raise Fail("/users AUTH returned the Auth_Hash; it should never be sent back.")
+    if user_details(ctx, name)["Authenticated"] is not True:
+        raise Fail("/users GET says %s isn't authenticated after a successful AUTH." % name)
+    return "%s authenticated with the right password; GET shows Authenticated: true." % name
+
+
+@test("T-78", "Reject a wrong or missing password (/users AUTH)", ("AC-04",), db=True)
+def t78(ctx: Context):
+    name = ctx.username("wrong-password")
+    expect_ok(ctx.user("NEW", name, Auth_Hash=AUTH_HASH), "Created")
+    attempts = [
+        ("a wrong password", ctx.user("AUTH", name, Auth_Hash=WRONG_AUTH_HASH)),
+        ("the password in upper case", ctx.user("AUTH", name, Auth_Hash=AUTH_HASH.upper())),
+        ("an empty password", ctx.user("AUTH", name, Auth_Hash="")),
+        ("no Auth_Hash", ctx.user("AUTH", name)),
+    ]
+    for label, reply in attempts:
+        try:
+            expect_error(reply, "INVALID_DATA")
+        except Fail as exc:
+            raise Fail("AUTH with %s: %s" % (label, exc))
+    if user_details(ctx, name)["Authenticated"] is not False:
+        raise Fail("/users GET says %s is authenticated after only failed AUTH attempts." % name)
+    expect_ok(ctx.user("REMOVE", name), "Removed")
+    return (
+        "Wrong, wrong-case, empty and missing passwords rejected; %s stays unauthenticated." % name
+    )
+
+
+@test("T-79", "AUTH doesn't reveal whether a user exists", ("AC-04",))
+def t79(ctx: Context):
+    name = ctx.username("exists")
+    expect_ok(ctx.user("NEW", name, Auth_Hash=AUTH_HASH), "Created")
+    known = expect_error(ctx.user("AUTH", name, Auth_Hash=WRONG_AUTH_HASH), "INVALID_DATA")
+    unknown = expect_error(
+        ctx.user("AUTH", ctx.username("never-created"), Auth_Hash=AUTH_HASH), "INVALID_DATA"
+    )
+    expect_ok(ctx.user("REMOVE", name), "Removed")
+    if known.get("Message") != unknown.get("Message"):
+        raise Fail(
+            "AUTH answers differently for a wrong password (%r) and an unknown user (%r), "
+            "so it tells callers which usernames exist."
+            % (known.get("Message"), unknown.get("Message"))
+        )
+    return "Wrong password and unknown user get the same answer: %r." % known.get("Message")
+
+
+@test("T-80", "Log out (/users LOGOUT)", ("AC-04",), after=("T-77",), db=True)
+def t80(ctx: Context):
+    name = ctx.username("auth")
+    body = expect_ok(ctx.user("LOGOUT", name), "Logged out")
+    expect_field(body, "Username", name)
+    if user_details(ctx, name)["Authenticated"] is not False:
+        raise Fail("/users GET says %s is still authenticated after LOGOUT." % name)
+    expect_error(ctx.user("LOGOUT", ctx.username("never-created")), "USER_DNE")
+    expect_ok(ctx.user("AUTH", name, Auth_Hash=AUTH_HASH), "Authenticated")  # can log in again
+    expect_ok(ctx.user("LOGOUT", name), "Logged out")
+    expect_ok(ctx.user("REMOVE", name), "Removed")
+    return "%s logged out (GET shows Authenticated: false) and could log in again." % name
+
+
+@test("T-81", "A new password replaces the old one (/users EDIT, then AUTH)", ("AC-04",))
+def t81(ctx: Context):
+    name, new_hash = ctx.username("change-password"), AUTH_HASH + "-2"
+    expect_ok(ctx.user("NEW", name, Auth_Hash=AUTH_HASH), "Created")
+    expect_ok(ctx.user("EDIT", name, Auth_Hash=new_hash), "Edited")
+    try:
+        expect_error(ctx.user("AUTH", name, Auth_Hash=AUTH_HASH), "INVALID_DATA")
+    except Fail as exc:
+        raise Fail("AUTH with the old password after EDIT: %s" % exc)
+    expect_ok(ctx.user("AUTH", name, Auth_Hash=new_hash), "Authenticated")
+    expect_ok(ctx.user("LOGOUT", name), "Logged out")
+    expect_ok(ctx.user("REMOVE", name), "Removed")
+    try:
+        expect_error(ctx.user("AUTH", name, Auth_Hash=new_hash), "INVALID_DATA")
+    except Fail as exc:
+        raise Fail("AUTH for a removed user: %s" % exc)
+    return "After EDIT only the new password works, and a removed user can't log in."
 
 
 ALL_IDS = [t.test_id for t in SUITE]

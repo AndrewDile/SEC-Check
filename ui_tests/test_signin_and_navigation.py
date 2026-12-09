@@ -1,4 +1,4 @@
-"""Signing in and moving around the app."""
+"""Signing in with dev mode, and moving around the app. Login mode is in test_login.py."""
 
 import unittest
 
@@ -16,6 +16,7 @@ class SignedOut(UITestCase):
 
     def test_choosing_a_user_opens_the_incident_list(self):
         self.page.goto("/app/")
+        self.tid("auth-mode").select_option("dev")
         self.tid("user-select").select_option("bob")
         expect(self.tid("signin-prompt")).to_have_count(0)
         expect(self.tid("new-incident")).to_be_visible()
@@ -23,6 +24,7 @@ class SignedOut(UITestCase):
 
     def test_service_account_is_not_offered(self):
         self.page.goto("/app/")
+        self.tid("auth-mode").select_option("dev")
         options = self.tid("user-select").locator("option")
         expect(options.filter(has_text="alice")).to_have_count(1)
         expect(options.filter(has_text="core-gateway")).to_have_count(0)

@@ -707,7 +707,15 @@ export class MySqlDb implements Database {
       contactChannel: r.contact_channel,
       contactAddress: r.contact_address ?? undefined,
       teams: teams.map((t) => t.team_name),
+      ...this.authentication(r),
     };
+  }
+
+  private authentication(r: RowDataPacket) {
+    const until: Date | null = r.authenticated_until;
+    return Boolean(r.authenticated) && until !== null && until.getTime() > Date.now()
+      ? { authenticated: true, authenticatedUntil: until }
+      : { authenticated: false };
   }
 
   async createUser(u: { username: string } & UserFields) {
@@ -765,6 +773,35 @@ export class MySqlDb implements Database {
 
   async getUser(username: string) {
     return this.user(this.pool, username);
+  }
+
+  async getCredential(username: string) {
+    const [r] = await this.rows(this.pool, 'SELECT auth_hash FROM users WHERE scope_id = ? AND username = ?', [
+      current().scope,
+      username,
+    ]);
+    return (r?.auth_hash as string | null | undefined) ?? undefined;
+  }
+
+  async setAuthenticated(username: string, until: Date | null) {
+    await this.tx(async (c) => {
+      await this.user(c, username, true);
+      await c.query('UPDATE users SET authenticated = ?, authenticated_until = ? WHERE scope_id = ? AND username = ?', [
+        until !== null,
+        until,
+        current().scope,
+        username,
+      ]);
+      await this.audit(c, undefined, until ? 'USER_AUTHENTICATED' : 'USER_LOGGED_OUT', { username });
+    });
+  }
+
+  // Not audited: it runs on every request made as a signed-in user
+  async extendAuthentication(username: string, until: Date) {
+    await this.pool.query(
+      'UPDATE users SET authenticated_until = ? WHERE scope_id = ? AND username = ? AND authenticated AND authenticated_until > ?',
+      [until, current().scope, username, new Date()],
+    );
   }
 
   async removeUser(username: string) {

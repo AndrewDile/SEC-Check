@@ -176,13 +176,22 @@ users. A team can have any number of contacts, several on one channel included:
 | `REMOVE` (or `DELETE`) | `Username` | Removes the user and their memberships (`USER_DNE`) | `Removed` |
 | `GET` | `Username` | The user (`USER_DNE`), extension | `User Received` |
 | `LIST` | nothing | Every user, as `Users`, extension | `Users Listed` |
+| `AUTH` | `Username`, `Auth_Hash` | Checks the password. If it matches, marks the user authenticated for `AUTH_TIMEOUT_MINUTES`. Any failure (unknown user, wrong or missing password, a user with no password) is `INVALID_DATA` "Invalid username or password", and doesn't change whether the user is signed in. Proof of concept, extension | `Authenticated` |
+| `LOGOUT` | `Username` | Marks the user not authenticated (`USER_DNE`). Logging out twice succeeds. Proof of concept, extension | `Logged out` |
 
 `Contact` is profile information only: notices go to teams (see team contacts above), not to
 users. Two optional extensions go with it: `Contact_Channel` (default `log`) and `Display_Name`. The response is `{"Username", "Status"}` plus, except for
-`REMOVE`, `Contact`, `Contact_Channel`, `Display_Name` and `Teams`.
+`REMOVE`, `Contact`, `Contact_Channel`, `Display_Name` and `Teams`. `GET`, `LIST`, `NEW`, `EDIT`
+and `AUTH` also return `Authenticated` (true or false) and, while it's true, `Authenticated_Until`.
+`LOGOUT` returns only `{"Username", "Status": "Logged out"}`.
+
+**The countdown restarts on use.** Any request whose `X-User` names a user who is still
+authenticated moves their `Authenticated_Until` to `AUTH_TIMEOUT_MINUTES` from now. Once it
+passes, the user reads as not authenticated until the next `AUTH`. `AUTH`, failed `AUTH` and
+`LOGOUT` are in the audit log (`USER_AUTHENTICATED`, `USER_AUTH_FAILED`, `USER_LOGGED_OUT`).
 
 `Auth_Hash` is never returned. It's stored salted and hashed again with scrypt, since whatever
-the client sends works like a password. Nothing checks it yet: sign-in is planned for Phase 5.
+the client sends works like a password. Only `AUTH` checks it.
 
 ### `POST /dependencies` (also `/dependancies`)
 
@@ -305,7 +314,8 @@ e.g. `/incidents NEW`.
 | `MAX_TEST_SESSIONS` | `10` | Active test sessions at once |
 | `SESSION_IDLE_MINUTES` | `30` | When an idle session ends, and how long after ending its data is deleted |
 | `SETUPS_PER_MINUTE` | `20` | `/test/setup` calls per client IP per minute |
-| `CODE_COVERAGE` | on | `off` stops measuring the Core API's code coverage (each Python service reads its own) |
+| `CODE_COVERAGE` | on | `off` stops measuring code coverage |
+| `AUTH_TIMEOUT_MINUTES` | `30` | How long a user stays authenticated after `AUTH` or their last request |
 
 ## Tests
 

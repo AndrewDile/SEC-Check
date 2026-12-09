@@ -118,4 +118,4 @@ def require_can_decide(ctx: Context, user: User) -> None:
 
 
 # Import modules so their handlers register themselves.
-from . import dependencies, incidents, teams, tickets  # noqa: E402,F401
+from . import dependencies, incidents, signin, teams, tickets  # noqa: E402,F401

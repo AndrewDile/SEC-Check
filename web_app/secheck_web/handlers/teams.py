@@ -17,17 +17,26 @@ def list_teams(ctx: Context, req: Request) -> Dict[str, Any]:
     return {"Teams": ctx.teams()}
 
 
-def _visible_users(ctx: Context) -> List[str]:
-    hidden = set(ctx.settings.hidden_users)  # service accounts, e.g. the Core API gateway user
-    return [name for name in ctx.settings.users if name not in hidden]
+# Reserved by the Core API for its own services; never offered for sign-in or teams.
+SERVICE_USERS = {"Unknown", "ingestion-worker", "notification-service"}
 
 
-def _user_teams_or_none(ctx: Context, user: str) -> List[str]:
-    """The user's teams, or none if the Core API can't be reached (so sign-in still loads)."""
+def _users_and_teams(ctx: Context) -> Dict[str, List[str]]:
+    """Every user people can pick, with their teams, from one Core /users LIST: the settings.json
+    users first (in that order), then everyone else, such as accounts made on the login page,
+    alphabetically. If the Core API can't be reached, the settings.json users with no teams."""
+    hidden = set(ctx.settings.hidden_users) | SERVICE_USERS  # e.g. the Core API gateway user
     try:
-        return ctx.user_teams(user)
+        core = {u["Username"]: list(u.get("Teams") or []) for u in ctx.core.user_list(None)}
     except WebAppError:
-        return []
+        core = {name: [] for name in ctx.settings.users}
+    first = [name for name in ctx.settings.users if name in core]
+    rest = sorted(name for name in core if name not in ctx.settings.users)
+    return {name: core[name] for name in first + rest if name not in hidden}
+
+
+def _visible_users(ctx: Context) -> List[str]:
+    return list(_users_and_teams(ctx))
 
 
 def _require_user(ctx: Context, user: str) -> None:
@@ -53,7 +62,7 @@ def team_members(ctx: Context, req: Request) -> Dict[str, Any]:
             {"Team_Name": t, "Members": [u for u in members.get(t, []) if u in visible]}
             for t in ctx.teams()
         ],
-        "Users": _visible_users(ctx),
+        "Users": visible,
     }
 
 
@@ -115,17 +124,12 @@ def session(ctx: Context, req: Request) -> Dict[str, Any]:
     return {"User": req.user.name, "Teams": req.user.teams, "Can_Decide": can_decide(ctx, req.user)}
 
 
-@extension(
-    "GET", "/dev/users", auth=False, note="Development sign-in list; only when auth_mode is 'dev'"
-)
+@extension("GET", "/dev/users", auth=False, note="Dev-mode sign-in list (every Core API user)")
 def dev_users(ctx: Context, req: Request) -> Dict[str, Any]:
     if ctx.settings.auth_mode != "dev":
         raise WebAppError("NOT_FOUND", "Not available.")
-    return {
-        "Users": [
-            {"User": name, "Teams": _user_teams_or_none(ctx, name)} for name in _visible_users(ctx)
-        ]
-    }
+    users = _users_and_teams(ctx)
+    return {"Users": [{"User": name, "Teams": teams} for name, teams in users.items()]}
 
 
 @extension("GET", "/health", auth=False, note="Liveness plus whether the Core API answers")

@@ -16,6 +16,8 @@ const METHODS = new Set([
   'RESET',
   'ADD_USER',
   'REMOVE_USER',
+  'AUTH',
+  'LOGOUT',
   'ADD_CONTACT',
   'REMOVE_CONTACT',
 ]);

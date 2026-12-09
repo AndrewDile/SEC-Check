@@ -4,7 +4,16 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
 
 ## Security
 
-- **No real sign-in.** The web app lets anyone pick any user, with no password (gap G-6).
+- **The login is a proof of concept** (gap G-6).
+    - **Dev mode skips it.** Anyone can switch the sign-in page to dev mode and act as any
+      user, on the deployed site too.
+    - **Nothing ties a request to a login.** In login mode the web app only checks that the
+      `X-User` user is authenticated in the Core API, so anyone who knows a logged-in user's name
+      can act as them.
+    - **`LOGOUT` takes only a username**, so anyone can log anyone out.
+    - **Any request naming an authenticated user keeps them logged in**, since `X-User` restarts
+      the countdown.
+    - No password rules, lockout or rate limit on `AUTH`.
 - **The Core API's pod endpoints take no credentials.**
     - Anyone who can reach `/system/` can read and change every incident.
     - `/system/reset` without a test session **wipes the real data**, and anyone can call it.

@@ -21,6 +21,7 @@ Bugs, for seeing how the tester reports a faulty system:
   members-not-stored /teams ADD_USER answers "User added" but GET doesn't list the member
   remove-used-team   /teams DELETE deletes a team even when tickets refer to it
   no-teams-users     no /teams or /users path, and fixed teams LEGAL, CYBER1, CYBER2 (like an older system)
+  auth-any-password  /users AUTH accepts any password for an existing user
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ BUGS = (
     "members-not-stored",
     "remove-used-team",
     "no-teams-users",
+    "auth-any-password",
 )
 MATERIALITY = ["MATERIAL", "IMMATERIAL", "UNDECIDED"]
 SEVERITY = ["HIGH", "MEDIUM", "LOW", "UNDECIDED", "RESOLVED"]
@@ -77,6 +79,8 @@ class SessionState:
         self.dependencies: List[str] = []
         self.default_teams = list(teams)
         self.users: List[str] = []
+        self.passwords: Dict[str, str] = {}  # username -> Auth_Hash (it's a mock: kept as sent)
+        self.authenticated: set = set()  # users logged in with AUTH and not logged out
         self.members: List[Tuple[str, str]] = []  # (team, username), in the order added
 
 
@@ -512,28 +516,49 @@ class MockSystem:
                 "Status": self.status("Users Listed"),
             }
         user = self.name(b.get("Username"), "Username")
+        auth_hash = b.get("Auth_Hash")
+        if method == "AUTH":  # one answer for every failure, so it doesn't reveal who exists
+            given = auth_hash if isinstance(auth_hash, str) else ""
+            right = given and state.passwords.get(user) == given
+            if not (right or (self.bug == "auth-any-password" and user in state.users)):
+                invalid("Invalid username or password")
+            state.authenticated.add(user)
+            return dict(self.user_view(state, user), Status=self.status("Authenticated"))
         if method == "NEW":
-            if not isinstance(b.get("Auth_Hash"), str) or not b["Auth_Hash"]:
+            if not isinstance(auth_hash, str) or not auth_hash:
                 invalid("Auth_Hash is required when Method is NEW.")
             if user in state.users:
                 raise CoreError("USER_EXISTS", "The user already exists in the system.")
             state.users.append(user)
+            state.passwords[user] = auth_hash
             return dict(self.user_view(state, user), Status=self.status("Created"))
-        if method not in ("EDIT", "GET", "REMOVE"):
-            invalid("Method must be one of NEW, EDIT, GET, REMOVE, LIST.")
+        if method not in ("EDIT", "GET", "REMOVE", "LOGOUT"):
+            invalid("Method must be one of NEW, EDIT, GET, REMOVE, LIST, AUTH, LOGOUT.")
         if user not in state.users:
             raise CoreError("USER_DNE", "The user does not exist in the system.")
+        if method == "LOGOUT":
+            state.authenticated.discard(user)
+            return {"Username": user, "Status": self.status("Logged out")}
         if method == "REMOVE":
             state.users.remove(user)
+            state.passwords.pop(user, None)
+            state.authenticated.discard(user)
             state.members = [m for m in state.members if m[1] != user]
             return {"Username": user, "Status": self.status("Removed")}
+        if method == "EDIT" and isinstance(auth_hash, str) and auth_hash:
+            state.passwords[user] = auth_hash
         status = "Edited" if method == "EDIT" else "User Received"
         return dict(self.user_view(state, user), Status=self.status(status))
 
     @staticmethod
     def user_view(state: SessionState, user: str) -> Dict[str, Any]:
         teams = sorted(t for t, u in state.members if u == user)
-        return {"Username": user, "Contact_Channel": "log", "Teams": teams}
+        return {
+            "Username": user,
+            "Contact_Channel": "log",
+            "Teams": teams,
+            "Authenticated": user in state.authenticated,
+        }
 
     # ------------------------------------------------------------------ /reset
     def reset(self, state: SessionState, b: Dict[str, Any]) -> Dict[str, Any]:

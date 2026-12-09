@@ -90,7 +90,7 @@ erDiagram
 | `notifications` | `notification_id` | One row per team per `NOTIFY` |
 | `dependencies` | `(scope_id, dp_name)` | `source` is `MANUAL` or `AUTO` |
 | `teams` | `(scope_id, team_name)` | Created through `/teams`; empty after a reset |
-| `users` | `(scope_id, username)` | `contact_channel` (default `log`) and `contact_address` (the contract's `Contact`), kept but not used for notices. `auth_hash` is the scrypt of the client's `Auth_Hash`, never returned |
+| `users` | `(scope_id, username)` | `contact_channel` (default `log`) and `contact_address` (the contract's `Contact`), kept but not used for notices. `auth_hash` is the scrypt of the client's `Auth_Hash`, never returned. `authenticated` and `authenticated_until` (migration 006) record a successful `AUTH`; the user counts as authenticated only while both are set and the time hasn't passed |
 | `team_members` | `(scope_id, team_name, username)` | Who is on which team |
 | `team_contacts` | `contact_id` | Where each team's notices go: `channel` (`email`, `slack` or `ms_teams`) and `address`. A team can't have the same channel and address twice |
 | `audit_log` | `(scope_id, seq)` | Append-only and hash-chained, one chain per scope |

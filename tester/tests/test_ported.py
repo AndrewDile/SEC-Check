@@ -53,7 +53,7 @@ class PortedTests(unittest.TestCase):
     def test_suite_has_the_ported_tests_in_order(self):
         ids = [t.test_id for t in SUITE]
         self.assertEqual(
-            ids, ["T-%02d" % n for n in range(1, 76) if "T-%02d" % n not in NOTIFIER_TESTS]
+            ids, ["T-%02d" % n for n in range(1, 82) if "T-%02d" % n not in NOTIFIER_TESTS]
         )
         for t in SUITE:
             self.assertTrue(set(t.criteria) <= set(coverage.CRITERIA), t.test_id)
@@ -87,7 +87,10 @@ class PortedTests(unittest.TestCase):
         self.assertEqual((r["T-25"]["outcome"], r["T-25"]["source"]), ("error", "system"))
 
 
-TEAMS_AND_USERS = ["T-%02d" % n for n in range(55, 71)] + ["T-71", "T-72"]
+TEAMS_AND_USERS = (
+    ["T-%02d" % n for n in range(55, 71)] + ["T-71", "T-72"] + ["T-%02d" % n for n in range(76, 82)]
+)
+USER_AUTH = ["T-%02d" % n for n in range(76, 82)]
 
 
 class TeamsAndUsers(unittest.TestCase):
@@ -125,6 +128,24 @@ class TeamsAndUsers(unittest.TestCase):
         self.assertEqual(
             [t for t, v in r.items() if v["outcome"] != "pass" and t not in TEAMS_AND_USERS], []
         )
+
+
+class UserAuthentication(unittest.TestCase):
+    def test_user_auth_tests_pass_against_reference_system(self):
+        _, _, r = run_against()
+        self.assertEqual(
+            {tid: r[tid]["outcome"] for tid in USER_AUTH}, {tid: "pass" for tid in USER_AUTH}
+        )
+
+    def test_accepting_any_password_is_caught(self):
+        _, _, r = run_against("auth-any-password")
+        self.assertEqual(r["T-77"]["outcome"], "pass")  # the right password still works
+        self.assertEqual(r["T-78"]["outcome"], "fail")
+        self.assertIn("wrong password", r["T-78"]["message"])
+        self.assertEqual(r["T-79"]["outcome"], "fail")
+        self.assertEqual(r["T-81"]["outcome"], "fail")
+        self.assertIn("old password", r["T-81"]["message"])
+        self.assertEqual(r["T-76"]["outcome"], "pass")  # reading users is unaffected
 
 
 class TesterBehaviour(unittest.TestCase):
@@ -279,7 +300,7 @@ class TesterBehaviour(unittest.TestCase):
         )
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("T-70", out.stdout)
-        self.assertIn("66 tests", out.stdout)
+        self.assertIn("72 tests", out.stdout)
 
 
 if __name__ == "__main__":

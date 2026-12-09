@@ -13,7 +13,7 @@ by changing `target_url`.
 secheck_tester/   the tester service
   server.py       POST /test/setup, POST /test/run, GET /test/report
   target.py       the ONLY place that knows the target's URLs and paths
-  suite.py        the 66 ordered tests (T-01..T-75, with gaps)
+  suite.py        the 72 ordered tests (T-01..T-81, with gaps)
   judge.py        response -> pass / fail / error(source) / skip
   runner.py       runs the suite, abort handling, reads code coverage
   coverage.py     acceptance-criteria coverage; reads code and component coverage from the target
@@ -21,7 +21,7 @@ secheck_tester/   the tester service
   config.py       environment settings for unsettled pod decisions
 dev/mock_system.py  in-memory reference system for local runs (not deployed)
 tests/              unittest checks of the tester against the mock system
-                      (test_tester.py: interface and fault modes; test_ported.py: T-41..T-75 and edge cases)
+                      (test_tester.py: interface and fault modes; test_ported.py: T-41..T-81 and edge cases)
 openapi/tester.yaml OpenAPI 3.1.1 for the tester's three endpoints
 ```
 
@@ -61,7 +61,7 @@ python run_tests.py https://our-system.example.edu --tester https://our-tester.e
 To see failures being reported, start the mock with a fault:
 `--bug wrong-status | no-validation | crash-logs | unordered-logs | setup-fails |
 edit-drops-fields | log-latest-only | members-not-stored |
-remove-used-team | no-teams-users`. `--bug ignore-session` makes
+remove-used-team | no-teams-users | auth-any-password`. `--bug ignore-session` makes
 the mock share one state across sessions, like a system that ignores
 `X-Session-ID` (the suite should still pass).
 
@@ -199,6 +199,12 @@ Coverage counts what was exercised, not what passed.
 | T-73 | A ticket EDIT can change severity, urgency and teams | AC-02, AC-03 | T-01 |
 | T-74 | Reject a request body that isn't valid JSON | AC-01, AC-05 | - |
 | T-75 | Reject fields of the wrong type | AC-01, AC-02, AC-05 | T-01 |
+| T-76 | Read a user (`/users GET`) | AC-04 | - |
+| T-77 | Authenticate a user (`/users AUTH`) | AC-04 | - |
+| T-78 | Reject a wrong or missing password (`/users AUTH`) | AC-04 | - |
+| T-79 | AUTH doesn't reveal whether a user exists | AC-04 | - |
+| T-80 | Log out (`/users LOGOUT`) | AC-04 | T-77 |
+| T-81 | A new password replaces the old one (`/users EDIT`, then `AUTH`) | AC-04 | - |
 
 T-41..T-54 are ported from the Web App team's mock-Core test suite
 (`Web Dev/tests`). Only checks a client can observe through the Core API were
@@ -219,6 +225,24 @@ even on a system that ignores `X-Session-ID`. Besides the spec's methods they us
 checks follow the pod's Core API where the spec doesn't say: a team that
 tickets refer to can't be removed (T-67, `INVALID_DATA`), and removing a team
 removes its memberships (T-69).
+
+T-76..T-81 test `/users GET`, `AUTH` and `LOGOUT` as the shared spec describes them. Each
+creates its own user and removes it afterwards. They check that:
+
+- `GET` returns the user's `Teams` and `Authenticated` (false for a new user), never
+  `Auth_Hash`, and `USER_DNE` for an unknown user (T-76).
+- The right password gives `Status: Authenticated` and `Authenticated: true`, and a later `GET`
+  shows it (T-77).
+- A wrong, wrong-case, empty or missing password is `INVALID_DATA` and leaves the user
+  unauthenticated (T-78).
+- A wrong password and an unknown user get the same error and message, so `AUTH` doesn't
+  reveal which usernames exist (T-79).
+- `LOGOUT` gives `Status: Logged out`, `GET` then shows `Authenticated: false`, the user can
+  log in again, and an unknown user is `USER_DNE` (T-80).
+- After `EDIT` with a new `Auth_Hash` only the new password works, and a removed user can't
+  log in (T-81).
+
+The login timeout isn't tested: it's this system's choice, not part of the shared spec.
 
 ### Coverage by acceptance criterion
 
@@ -245,10 +269,11 @@ AC-03 │ REQ-03
   Tests: none                                         │ Type: failure  │ Automated: no, "moved to the correct location" has no Core API equivalent beyond team queues
 
 AC-04 │ REQ-04
-  Tests: T-55, T-56, T-61, T-63, T-64, T-66,          │ Type: success  │ Automated: yes, teams and users are configured and edited, and teams are assigned to tickets
-         T-68, T-69, T-70, T-71
-  Tests: T-43, T-58, T-59, T-60, T-62, T-65,          │ Type: failure  │ Automated: yes, unknown teams on tickets and bad team or user setup are rejected
-         T-67, T-72
+  Tests: T-55, T-56, T-61, T-63, T-64, T-66,          │ Type: success  │ Automated: yes, teams and users are configured and edited, teams are assigned to tickets, and users log in and out
+         T-68, T-69, T-70, T-71, T-76, T-77,
+         T-80, T-81
+  Tests: T-43, T-58, T-59, T-60, T-62, T-65,          │ Type: failure  │ Automated: yes, unknown teams on tickets, bad team or user setup, and wrong passwords are rejected
+         T-67, T-72, T-78, T-79
   Test: T-57                                          │ Type: boundary │ Automated: yes, a team with zero members
   Tests: none                                         │ Type: success  │ Automated: not by the tester, notify and claim use /notifier, which isn't in the shared spec (our API and UI tests cover it)
   Tests: none                                         │ Type: boundary │ Automated: no, the tester doesn't read the audit-log order or test passed deadlines

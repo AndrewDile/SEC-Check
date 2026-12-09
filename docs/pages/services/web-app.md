@@ -66,10 +66,13 @@ session cookie is shared.
 | Route | Auth | What |
 |---|---|---|
 | `GET /session` | yes | Who's signed in, their teams, and whether they may decide |
-| `GET /dev/users` | no | The sign-in list. Only when `auth_mode` is `dev` |
+| `GET /dev/users` | no | The dev-mode sign-in list: every Core API user except service accounts. Only when `auth_mode` is `dev` |
+| `POST /login` | no | `{"Username", "Password"}`: Core `/users AUTH`. Returns the session, like `GET /session` |
+| `POST /register` | no | `{"Username", "Password"}`: Core `/users NEW`, then `AUTH`. 201 |
+| `POST /logout` | no | Logs out the `X-User` user (Core `/users LOGOUT`) |
 | `GET /health` | no | Liveness, and whether the Core API answers. Any Core reply counts, even an error |
 | `GET /dependencies` | yes | Every dependency (uses Core `LIST`) |
-| `GET /team-members` | yes | Every team with its members, and the users who can join |
+| `GET /team-members` | yes | Every team with its members, and the users who can join (every Core API user except service accounts) |
 | `POST /teams` | yes | Create a team: `{"Team_Name"}` (Core `/teams NEW`) |
 | `DELETE /teams/{Team_Name}` | yes | Remove a team (Core `/teams DELETE`) and its memberships |
 | `POST /teams/{Team_Name}/members` | yes | Add a user: `{"User"}`. `TEAM_DNE`, `USER_DNE`, or `INVALID_DATA` if already a member |
@@ -108,12 +111,26 @@ that forwards calls on to the web app ("gateway mode") avoid sending them back i
 
 ## Sign-in
 
-**Sign-in is a development placeholder** (spec gap G-6):
+The sign-in page has two modes, chosen with the **Sign-in mode** list. The browser remembers
+the choice.
 
-- **Users:** you pick a name from `settings.json`. There are 4 sample users, plus a hidden
-  `core-gateway` service user.
-- **Requests:** the browser sends the name as `X-User` and as the `secheck_session` cookie.
-- **No password**, so anyone who can reach the site can act as any user.
+- **Log in (default):** a proof-of-concept password login (spec gap G-6).
+    - **Log in** with a username and password. It calls the Core API's `/users AUTH`, so any
+      user in the Core API with a password can log in. The default users have no password, so
+      they can only be used in dev mode.
+    - **Create an account** with a username, password and confirmation. It calls `/users NEW`
+      and then `AUTH`. There are no password rules.
+    - **Requests** carry the name as `X-User` plus the header `X-Sign-In: password`. The web app
+      then asks the Core API whether that user is still authenticated. If not, it answers 401
+      "You have been logged out. Log in again." and the page goes back to the login screen. This
+      happens on the next action or refresh, not on its own. Each request also restarts the
+      Core API's countdown (`AUTH_TIMEOUT_MINUTES`, default 30).
+    - **Log out** (in the header) calls `/users LOGOUT`.
+- **Dev mode:** the old placeholder. You pick any Core API user, with no password, and everyone
+  counts as logged in. The `settings.json` users come first, then everyone else (such as
+  accounts made on the login page). Service accounts (`core-gateway`, `ingestion-worker`,
+  `notification-service`) are hidden.
+  It's offered everywhere, including the deployed site.
 
 ## Settings
 
@@ -124,7 +141,7 @@ The settings are in `config/settings.json`, and environment variables override t
 | `host` / `port` | `SECHECK_HOST` / `SECHECK_PORT` | `127.0.0.1` / `8000` (the container sets `0.0.0.0`) |
 | `core_api_url` | `CORE_API_URL` | `http://127.0.0.1:3001` (Compose sets `http://api:3001`) |
 | `core_timeout_seconds` | `CORE_TIMEOUT_SECONDS` | `10` |
-| `users` | `SECHECK_USERS` (JSON list) | The sign-in list. Each must be a user in the Core API database; their teams come from there |
+| `users` | `SECHECK_USERS` (JSON list) | Listed first in the dev-mode picker, and accepted while the Core API is down. Other Core API users are listed after them |
 | `teams` | `SECHECK_TEAMS` | No longer used; teams come from the Core API |
 | `decision_teams` | `SECHECK_DECISION_TEAMS` | `[]`, meaning anyone may decide |
 | `auth_mode` | `SECHECK_AUTH_MODE` | `dev` |
