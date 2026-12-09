@@ -22,6 +22,16 @@
 		}
 		reverse_proxy logs:8080
 	}
+	# The web app's latency dashboard, behind the same login as /logs. Caddy names the signed-in
+	# user in X-Dashboard-User (replacing any the client sent); the web app answers 404 without it.
+	handle /dashboard* {
+		basic_auth {
+			{$LOGS_USER} {$LOGS_PASSWORD_HASH}
+		}
+		reverse_proxy web_app:8000 {
+			header_up X-Dashboard-User {http.auth.user.id}
+		}
+	}
 	redir /docs /docs/
 	handle_path /docs/* {
 		reverse_proxy docs:80
