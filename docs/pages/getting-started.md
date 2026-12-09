@@ -20,6 +20,7 @@ Everything is behind Caddy on port 80:
 | `http://localhost/system/` | Core API, e.g. `/system/health`. "System" is the cross-team testing name for it |
 | `http://localhost/tester/` | Tester, e.g. `POST /tester/test/setup` |
 | `http://localhost/logs/` | Log viewer. Needs `LOGS_USER` and `LOGS_PASSWORD_HASH` in `.env` |
+| `http://localhost/dashboard/` | Latency dashboard: how long users wait, and where the time goes. Same login as `/logs/` |
 | `http://localhost/docs/` | These docs |
 
 The database also listens on `127.0.0.1:3306`, for local tools only.
@@ -42,7 +43,7 @@ copy at `~/sec-check/.env`.
 | `WEBAPP_INBOUND_TOKEN` | api, web app | Bearer token the Core API sends to the web app's `/coverage` |
 | `SEC_USER_AGENT` | ingestion worker | Who is calling, e.g. `"Team Name you@example.com"`. The SEC blocks requests without one |
 | `WEB_APP_URL` | api | Public address of the web app, used for claim links in notifications. Default `http://localhost` |
-| `LOGS_USER`, `LOGS_PASSWORD_HASH` | caddy | Login for `/logs/`. Set both or neither (see [Operations](operations.md#log-viewer)) |
+| `LOGS_USER`, `LOGS_PASSWORD_HASH` | caddy | Login for `/logs/` and `/dashboard/`. Set both or neither (see [Operations](operations.md#log-viewer)) |
 | `TUNNEL_TOKEN`, `COMPOSE_PROFILES` | tunnel | Server only: the Cloudflare Tunnel token, and `tunnel` to start it. Leave empty locally (see [Operations](operations.md#public-address)) |
 | `LOG_LEVEL` | Python services run outside Docker | `INFO` by default |
 | `DEPLOY_HOST`, `DEPLOY_KEY` | `deploy.sh` | SSH target and key, when you deploy from your machine |

@@ -16,6 +16,8 @@ one or more Core API calls.
 | `secheck_web/handlers/` | One function per `operationId` (`@operation("...")`), plus a few routes the spec doesn't have (`@extension(...)`) |
 | `secheck_web/core_client.py` | The **only** module that knows Core API paths and field names |
 | `secheck_web/audit.py` | The wording of the intake, edit and decision audit tickets |
+| `secheck_web/timing.py` | Latency timing: the `Server-Timing` header, and the browser's timing records with their summary |
+| `secheck_web/dashboard.py`, `secheck_web/dashboard_static/` | The latency dashboard at `/dashboard` |
 | `secheck_web/line_coverage.py` | Line coverage for the Core API's `/test/report`. The worker's and notifier's copies are generated from it |
 | `secheck_web/validation.py` | A JSON Schema subset validator that runs on the contract |
 | `secheck_web/web.py` | A small threaded HTTP server on `http.server` |
@@ -45,6 +47,8 @@ The server routes requests from the contract:
 - **Form 8-K view** (`MATERIAL` incidents only) shows the Core API's Item 1.05 export
   (`/incidents FORM_8K`): nature, scope, timing, material impact and the filing deadline.
 - **Dependencies:** add, check and remove. Listing them is an extension.
+- **Latency dashboard** (`/dashboard`): how long users wait after each kind of action, and where
+  the time goes (see [below](#latency-dashboard)).
 - **Teams** (Teams page): create and remove teams, and add or remove members.
     - **Teams** are stored by the Core API (`/teams`). Only existing teams can be used on tickets,
       notifications, claims and the queue. A team that tickets use can't be removed.
@@ -78,13 +82,16 @@ session cookie is shared.
 | `POST /teams/{Team_Name}/members` | yes | Add a user: `{"User"}`. `TEAM_DNE`, `USER_DNE`, or `INVALID_DATA` if already a member |
 | `DELETE /teams/{Team_Name}/members/{User}` | yes | Remove a user from a team |
 | `GET /incidents/{id}/log/entries` | yes | Every ticket version, with its details |
+| `POST /timings` | no | One user action's timing from `app.js` (see [Latency dashboard](#latency-dashboard)). 202 |
 
 **Outside `/webapp/v1`:** `/` redirects to `/app/`; `/app/*` serves the UI; `/openapi.json`
 returns the contract. `POST /coverage/snapshot` and `GET /coverage?since=` give the Core API this
 service's code coverage, with `Authorization: Bearer $INBOUND_TOKEN`. `line_coverage.py` answers
 them in front of the server (`__main__.py`), so they run none of the web app's own lines, and it
 doesn't count the Docker health check's `/webapp/v1/health`. Caddy answers 404 for both paths, so
-only the Core API reaches them.
+only the Core API reaches them. `/dashboard/` serves the latency dashboard and `/dashboard/summary`
+its data, only with the `X-Dashboard-User` header that Caddy adds after the `/logs` login (404
+otherwise).
 
 **Errors:**
 
@@ -98,6 +105,7 @@ only the Core API reaches them.
     | `FORBIDDEN` | 403 |
     | `NOT_FOUND` | 404 |
     | `METHOD_NOT_ALLOWED` | 405 |
+    | `RATE_LIMITED` | 429 (`POST /timings` only) |
     | `NOT_IMPLEMENTED` | 501 |
     | `UPSTREAM_UNAVAILABLE` | 502 |
     | `TIMEOUT` | 504 |
@@ -108,6 +116,39 @@ only the Core API reaches them.
 
 **Calls to the Core API:** every one carries `X-SECheck-Origin: webapp`. This lets a Core API
 that forwards calls on to the web app ("gateway mode") avoid sending them back in a loop.
+
+## Latency dashboard
+
+`/dashboard` shows how long users wait after each kind of action, and which part of the system
+the time went to. Only the web app is involved: the Core API isn't changed.
+
+1. **The browser times each action.** `app.js` notes when the user clicks a button, link or table
+   row, submits a form, picks from a list, goes back or forward, or loads the page. The action
+   ends once the page has redrawn after its last request (and no request follows for 300 ms).
+   Actions that make no request aren't recorded. Each is named after the `data-testid` of what
+   was clicked (e.g. `nav-teams`, `intake-form`), `open <page>` for back and forward, or
+   `page-load`.
+2. **The web app times each request.** Every `/webapp/v1` response has a `Server-Timing` header:
+   `webapp;dur=` (the whole request here), `core;dur=` (the part spent waiting on the Core API)
+   and `corecalls;desc=` (how many Core API calls that was).
+3. **The browser splits the wait** into four parts that add up to the total:
+
+    | Part | How it's worked out |
+    |---|---|
+    | Browser | Everything outside the requests: loading the page, running code, redrawing |
+    | Network | Each request's time in the browser, minus `webapp`: the internet, the Cloudflare tunnel and Caddy |
+    | Web app | `webapp` minus `core` |
+    | Core API | `core`: the Core API, its database, and the hop between the containers |
+
+    Requests that overlap share the time they were open in proportion, so nothing is counted twice.
+4. **The browser sends one record per action** to `POST /webapp/v1/timings`. The web app checks it
+   (the parts must add up to the total, each at most 10 minutes) and keeps the last 5,000 in
+   memory, accepting at most 600 a minute.
+5. **The dashboard** summarizes them per action, slowest first: count, median, 95th percentile,
+   slowest, and the average of each part, drawn as a bar with the numbers written out.
+
+The dashboard is behind Caddy's `/logs` login. Without Caddy's `X-Dashboard-User` header, e.g. on
+the web app's own port, `/dashboard` answers 404. The records reset whenever the web app restarts.
 
 ## Sign-in
 
