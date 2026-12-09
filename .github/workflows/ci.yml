@@ -52,6 +52,7 @@ jobs:
           version: 0.10.7
       - run: uv run --no-project --with pyyaml==6.0.2 python -m unittest discover -s architecture/tests -t .
       - run: ./verify.sh
+      - run: python3 -m unittest discover -s bench/tests -t .
 
   test:
     needs: [lint, format, verify]
