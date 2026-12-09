@@ -273,14 +273,18 @@ describe.skipIf(!enabled)('MySqlDb', () => {
       expect(await db.getCredential('erin')).toBe('scrypt$stored');
       expect(await db.getCredential('nobody')).toBeUndefined();
       expect((await db.getUser('erin')).authenticated).toBe(false);
+      expect(await db.userAuthentication('erin')).toEqual({ authenticated: false });
+      expect(await db.userAuthentication('nobody')).toBeUndefined();
       const soon = new Date(Date.now() + 60_000);
       await db.setAuthenticated('erin', soon);
       expect(await db.getUser('erin')).toMatchObject({ authenticated: true, authenticatedUntil: soon });
+      expect(await db.userAuthentication('erin')).toEqual({ authenticated: true });
       const later = new Date(Date.now() + 120_000);
       await db.extendAuthentication('erin', later);
       expect((await db.getUser('erin')).authenticatedUntil).toEqual(later);
       await db.setAuthenticated('erin', new Date(Date.now() - 1000)); // timed out
       expect((await db.getUser('erin')).authenticated).toBe(false);
+      expect(await db.userAuthentication('erin')).toEqual({ authenticated: false });
       await db.extendAuthentication('erin', later); // nothing to extend once it has run out
       expect((await db.getUser('erin')).authenticated).toBe(false);
       await db.setAuthenticated('erin', soon);

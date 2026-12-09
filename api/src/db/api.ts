@@ -151,7 +151,8 @@ export interface Database {
   extendAuthentication(username: string, until: Date): Promise<void>; // only while still authenticated; never fails
   removeUser(username: string): Promise<void>; // USER_DNE
   listUsers(): Promise<User[]>;
-  hasUser(username: string): Promise<boolean>;
+  // One statement for every request with X-User: undefined if there's no such user
+  userAuthentication(username: string): Promise<{ authenticated: boolean } | undefined>;
 
   // /dependencies
   addDependency(name: string, source?: 'MANUAL' | 'AUTO'): Promise<void>; // DP_EXISTS
