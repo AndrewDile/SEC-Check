@@ -4,10 +4,12 @@ Proof of concept. The Core API records who is authenticated (/users AUTH and LOG
 app checks it on every request made in login mode. Dev mode (the other UI tests) skips it.
 """
 
+import http.client
 import json
 import secrets
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import test_accessibility as a11y
@@ -204,6 +206,27 @@ class LoginApi(unittest.TestCase):
         status, body = web("POST", "/register", {"Username": name, "Password": PASSWORD})
         self.assertEqual((status, body["User"]), (201, name))
         self.assertTrue(core_user(self.core, name)["Authenticated"])
+
+    def test_a_kept_alive_connection_does_not_carry_the_user_over(self):
+        """A server thread answers every request on a kept-alive connection (and Caddy reuses
+        connections for different visitors), so a request that signs nobody in mustn't send the
+        Core API the user from the one before it."""
+        gone, name = new_name(), new_name()
+        self.core.ok("/users", {"Username": gone, "Method": "NEW", "Auth_Hash": PASSWORD})
+        url = urllib.parse.urlsplit(WEB_URL)
+        conn = http.client.HTTPConnection(url.hostname, url.port or 80, timeout=15)
+        try:
+            conn.request("GET", "/webapp/v1/session", headers={"X-User": gone})
+            self.assertEqual(conn.getresponse().read() and 200, 200)
+            self.core.ok("/users", {"Username": gone, "Method": "REMOVE"})
+            body = json.dumps({"Username": name, "Password": PASSWORD})
+            conn.request("POST", "/webapp/v1/register", body, {"Content-Type": "application/json"})
+            reply = conn.getresponse()
+            out = json.loads(reply.read())
+        finally:
+            conn.close()
+        # Carrying `gone` over, the Core API would refuse: "Unknown user <gone>"
+        self.assertEqual((reply.status, out.get("User")), (201, name), out)
 
     def test_dev_mode_counts_everyone_as_logged_in(self):
         self.assertEqual(web("GET", "/session", user="alice", login_mode=False)[0], 200)

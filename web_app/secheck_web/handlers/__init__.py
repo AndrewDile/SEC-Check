@@ -18,6 +18,7 @@ from ..config import Settings
 from ..core_client import CoreClient
 from ..errors import WebAppError, invalid
 from ..membership import Memberships
+from ..timing import TimingStore
 from ..validation import utc_now
 
 OPERATIONS: Dict[str, Callable] = {}
@@ -75,14 +76,11 @@ class Context:
     now: Callable[[], str] = utc_now
     new_incident_id: Callable[[], str] = random_incident_id
     memberships: Optional[Memberships] = None  # set by WebApp (membership.py)
+    timings: TimingStore = field(default_factory=TimingStore)  # set by WebApp (timing.py)
 
     def teams(self) -> List[str]:
         """Every team that exists: the Core API (/teams LIST) is the source of truth."""
         return self.core.team_list(None)
-
-    def user_teams(self, user: str) -> List[str]:
-        """The teams a user belongs to (Core API database)."""
-        return self.memberships.teams_of(user) if self.memberships else []
 
 
 # ---------------------------------------------------------------- shared checks
@@ -118,4 +116,4 @@ def require_can_decide(ctx: Context, user: User) -> None:
 
 
 # Import modules so their handlers register themselves.
-from . import dependencies, incidents, signin, teams, tickets  # noqa: E402,F401
+from . import dependencies, incidents, signin, teams, tickets, timings  # noqa: E402,F401

@@ -11,15 +11,18 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import traceback
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlsplit
 
 from .config import Settings
 from .core_client import CURRENT_USER, CoreClient
+from .dashboard import DASHBOARD, Dashboard
 from .errors import WebAppError, invalid
 from .handlers import EXTENSIONS, OPERATIONS, Context, Request, User
 from .membership import Memberships
+from .timing import CORE_TIME, CoreTime, server_timing
 from .validation import Spec, coerce_query
 from .web import Response, Router, json_response, parse_cookies, redirect, static_file
 
@@ -44,6 +47,7 @@ class WebApp:
         self.ctx = context or Context(settings=settings, core=self.core)
         if self.ctx.memberships is None:
             self.ctx.memberships = Memberships(self.ctx.core)
+        self.dashboard = Dashboard(self.ctx.timings)  # browser timing records, at /dashboard
         self.router = Router()
         self.missing_handlers: List[str] = []
         self.unused_handlers: List[str] = []
@@ -69,15 +73,28 @@ class WebApp:
             )
         self.unused_handlers = sorted(set(OPERATIONS) - used)
 
-    def describe_routes(self) -> List[str]:
-        lines = []
-        for r in self.router.routes:
-            tag = "" if r.meta.get("spec") else "  [extension]"
-            lines.append(f"{r.method:6} {r.template}{tag}")
-        return lines
-
     # ------------------------------------------------------------------ entry point
     def handle(self, method: str, target: str, headers: Any, body: bytes) -> Response:
+        """Answer one request. Web App API responses carry a Server-Timing header with this
+        request's time here and how much of it was spent waiting on the Core API."""
+        # One server thread can answer many requests on a kept-alive connection, and Caddy reuses
+        # its connections for different visitors: start every request with nobody signed in, so
+        # an earlier request's user is never sent to the Core API as X-User.
+        CURRENT_USER.set("")
+        path = urlsplit(target).path
+        if path.startswith(DASHBOARD):
+            return self.dashboard.handle(method, path, headers)
+        if not path.startswith(self.base + "/"):
+            return self._handle(method, target, headers, body)
+        core = CoreTime()
+        CORE_TIME.set(core)
+        started = time.perf_counter()
+        status, out_headers, payload = self._handle(method, target, headers, body)
+        total_ms = (time.perf_counter() - started) * 1000
+        out_headers["Server-Timing"] = server_timing(total_ms, core)
+        return status, out_headers, payload
+
+    def _handle(self, method: str, target: str, headers: Any, body: bytes) -> Response:
         url = urlsplit(target)
         path = url.path
         if method == "GET" and path in ("", "/"):

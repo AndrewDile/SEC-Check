@@ -29,6 +29,9 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
   the tunnel, so it can read all traffic, including the `/logs/` login. Inside the server,
   traffic is plain HTTP.
 - **Static tokens.** The service-to-service bearer tokens never rotate.
+- **Anyone can send timing records.** `POST /webapp/v1/timings` needs no sign-in, so made-up
+  numbers can skew the latency dashboard. The web app only rejects impossible ones, and its cap of
+  600 records a minute is shared, so a flood also stops real records being kept.
 
 ## Data and the audit trail
 
@@ -120,6 +123,18 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
   contact methods aren't measured, nor are the other services.
 - **Small steps add up.** With no fixed budgets, rows examined can grow by under 10% a PR unnoticed.
 - **A PR runs its own benchmark.** It warns when the benchmark changed; review is the guard.
+
+## Latency dashboard
+
+- **It resets.** The records are kept in memory, so a restart or deploy empties the dashboard.
+- **The Core API's time includes its database.** It's measured from the web app, so slow code
+  and slow queries look the same, as does the hop between the containers.
+- **Only the web app's own users.** Requests from other clients (the cross-team testers, the API
+  docs' **Try it out**) aren't timed.
+- **Best effort.** A record is sent after the page redraws, so one in flight is lost if the tab
+  closes. Clicking again before an action finishes drops the first one.
+- **Page loads count downloads.** On `page-load`, fetching the HTML, scripts and fonts counts as
+  browser time.
 
 ## Operations
 

@@ -14,6 +14,7 @@ flowchart LR
         caddy -- "/system/*" --> api[api :3001]
         caddy -- "/tester/*" --> tester[tester :8100]
         caddy -- "/logs/*" --> logs[logs :8080]
+        caddy -- "/dashboard*" --> web
         caddy -- "/docs/*" --> docs[docs :80]
         web --> api
         tester -- "target_url" --> caddy
@@ -42,6 +43,7 @@ Tunnel to `caddy:80` (see [Operations](operations.md#public-address)).
 | `/system/*` | `api:3001` | Yes | `/system/health` reaches the API as `/health` |
 | `/tester/*` | `tester:8100` | Yes | The tester's routes are at its root |
 | `/logs*` | `logs:8080` | No | Dozzle runs with `DOZZLE_BASE=/logs`, so it expects the prefix. Behind `basic_auth` |
+| `/dashboard*` | `web_app:8000` | No | The web app's latency dashboard. Behind the same `basic_auth` as `/logs`; Caddy then names the signed-in user in `X-Dashboard-User`, and the web app answers 404 without it |
 | `/docs` | none | n/a | Redirects to `/docs/` |
 | `/docs/*` | `docs:80` | Yes | Static files; the site uses relative links |
 | everything else | `web_app:8000` | n/a | The web app links to absolute paths (`/app/`, `/webapp/v1/...`), so it keeps the root |

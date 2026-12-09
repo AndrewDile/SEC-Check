@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Dict, List
 
 from .core_client import CoreClient
-from .errors import WebAppError
 
 
 class Memberships:
@@ -30,15 +29,6 @@ class Memberships:
     def members_of(self, team: str) -> List[str]:
         """The team's members, in the order they joined. Raises TEAM_DNE if there's no such team."""
         return list(self.core.team_get(None, team).get("Members") or [])
-
-    def teams_of(self, user: str) -> List[str]:
-        """The user's teams; none if the database doesn't know the user."""
-        try:
-            return list(self.core.user_get(None, user).get("Teams") or [])
-        except WebAppError as exc:
-            if exc.error == "USER_DNE":
-                return []
-            raise
 
     def add(self, team: str, user: str) -> None:
         self.core.team_add_user(None, team, user)

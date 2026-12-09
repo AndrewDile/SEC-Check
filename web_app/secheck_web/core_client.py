@@ -18,12 +18,14 @@ from __future__ import annotations
 import json
 import re
 import socket
+import time
 import urllib.error
 import urllib.request
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, List, Optional
 
 from .errors import WebAppError, status_for
+from .timing import add_core_call
 from .validation import utc_now
 
 CURRENT_USER: ContextVar[str] = ContextVar(
@@ -96,6 +98,7 @@ class CoreClient:
                 **({"X-User": CURRENT_USER.get()} if CURRENT_USER.get() else {}),
             },
         )
+        started = time.perf_counter()  # for the Server-Timing header (timing.py)
         try:
             with self._opener.open(request, timeout=self.timeout) as resp:
                 status, raw = resp.status, resp.read()
@@ -117,6 +120,8 @@ class CoreClient:
             raise WebAppError(
                 "UPSTREAM_UNAVAILABLE", f"Cannot reach the Core API: {exc}", core_path=path
             )
+        finally:
+            add_core_call((time.perf_counter() - started) * 1000)
 
         try:
             payload = json.loads(raw.decode("utf-8")) if raw else {}

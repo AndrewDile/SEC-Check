@@ -822,15 +822,13 @@ export class MySqlDb implements Database {
     return Promise.all(names.map((r) => this.user(this.pool, r.username)));
   }
 
-  async hasUser(username: string) {
-    return (
-      (
-        await this.rows(this.pool, 'SELECT 1 FROM users WHERE scope_id = ? AND username = ?', [
-          current().scope,
-          username,
-        ])
-      ).length > 0
+  async userAuthentication(username: string) {
+    const [r] = await this.rows(
+      this.pool,
+      'SELECT authenticated, authenticated_until FROM users WHERE scope_id = ? AND username = ?',
+      [current().scope, username],
     );
+    return r ? { authenticated: this.authentication(r).authenticated } : undefined;
   }
 
   // /dependencies

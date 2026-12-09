@@ -10,7 +10,6 @@ import json
 import mimetypes
 import re
 import sys
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -120,12 +119,6 @@ def make_server(app: Any, host: str, port: int, name: str = "server") -> Threadi
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
     return server
-
-
-def serve_in_thread(server: ThreadingHTTPServer) -> threading.Thread:
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return thread
 
 
 def parse_cookies(header: Optional[str]) -> Dict[str, str]:

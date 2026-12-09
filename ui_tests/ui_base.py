@@ -12,6 +12,7 @@ Settings (environment variables):
   BROWSER            chromium | firefox | webkit    default chromium
   UI_TIMEOUT_MS      how long to wait for elements  default 10000
   UI_ALLOW_REMOTE=1  allow URLs other than localhost (the tests WIPE the database)
+  UI_COVERAGE=off    don't print the web app's code coverage after the run (webapp_coverage.py)
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+import webapp_coverage
 from playwright.sync_api import Page, expect, sync_playwright
 
 WEB_URL = os.environ.get("WEB_URL", "http://localhost").rstrip("/")
@@ -142,6 +144,7 @@ def _check_targets() -> None:
         raise RuntimeError(
             "The Web App can't reach its Core API: %s" % health.get("Core_API_Detail")
         )
+    webapp_coverage.start(CORE_URL)  # once per run; printed when the run ends
 
 
 class UITestCase(unittest.TestCase):

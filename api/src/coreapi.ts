@@ -44,11 +44,14 @@ app.use(async (req, _res, next) => {
   const scope = session ? sessions.scope(session) : 0;
   if (scope === undefined) invalid(`Session ${session} is not active.`);
   const user = req.get('x-user');
-  if (user !== undefined && !(await runIn({ scope, actor: UNKNOWN }, () => db.hasUser(user))))
-    invalid(`Unknown user ${user}.`);
-  // Acting as a user who is still authenticated (/users AUTH) restarts their timeout
-  if (user !== undefined)
-    await runIn({ scope, actor: UNKNOWN }, () => db.extendAuthentication(user, authenticatedUntil()));
+  if (user !== undefined) {
+    const found = await runIn({ scope, actor: UNKNOWN }, () => db.userAuthentication(user));
+    if (!found) invalid(`Unknown user ${user}.`);
+    // Acting as a user who is still authenticated (/users AUTH) restarts their timeout. Only then, so a request
+    // from a user who isn't logged in costs no more SQL than before sign-in existed (see bench/).
+    if (found.authenticated)
+      await runIn({ scope, actor: UNKNOWN }, () => db.extendAuthentication(user, authenticatedUntil()));
+  }
   runIn({ scope, actor: user ?? UNKNOWN, session }, next);
 });
 
