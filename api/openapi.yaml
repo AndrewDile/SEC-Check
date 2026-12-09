@@ -1,0 +1,1611 @@
+# SEC-Check Core API, as implemented in api/src (coreapi.ts, services.ts, testing.ts) on branch
+# web_app_dev2. Describes what the code does today, including extensions to the shared pod
+# contract and the proof-of-concept /users AUTH and LOGOUT.
+openapi: 3.1.0
+info:
+  title: SEC-Check Core API
+  version: 1.0.0
+  description: |
+    The Core API stores incidents, tickets, teams, users, dependencies and the audit log in
+    MySQL, and is the only service that talks to the database.
+
+    ## Conventions
+
+    - **Pod endpoints** (`/incidents`, `/tickets`, `/notifier`, `/logs`, `/teams`, `/users`,
+      `/dependencies`, `/reset`) are all `POST`, with the operation in the JSON body:
+      `Method` (capitalised), except `/dependencies` and `/reset`, which use lowercase
+      `method`. They take no credentials.
+    - **Errors** from pod endpoints are `{"Error": "<CODE>", "Message": "<text>"}` with HTTP
+      400, or 500 `INTERNAL_ERROR` for anything unexpected (including a body over 100 KB).
+      Errors under `/test/` use the tester's format `{"message", "source": "system"}`.
+    - **Validation order.** A `LIST` method is handled first and ignores the rest of the body.
+      Otherwise the ID fields are checked, then the other fields, and the method name last,
+      so a request with several problems reports the first one found.
+    - **JSON only.** A body is parsed only with `Content-Type: application/json`; without it the
+      body is treated as empty.
+    - **Audit log.** Every change, and every read of an incident, ticket or log (including
+      `LIST`), is written to a hash-chained, append-only audit log with the acting user.
+    - **Unknown paths** get Express's default 404 page (HTML, not JSON).
+
+    ## Headers on every pod endpoint
+
+    - `X-User` (optional): the acting user, recorded in the audit log. If present it must be an
+      existing user, or the request fails with `INVALID_DATA` "Unknown user <name>.". It is taken
+      on trust. If that user is authenticated (`/users AUTH`), their countdown restarts.
+    - `X-Session-ID` (optional): a cross-team test session from `/test/setup`. The request then
+      works on that session's own copy of the data, never the real data. An unknown or ended
+      session fails with `INVALID_DATA` "Session <id> is not active.". `SESSION_HEADERS` can
+      add other header names.
+
+    ## Configuration that changes behaviour
+
+    | Env var | Default | Effect |
+    |---|---|---|
+    | `AUTH_TIMEOUT_MINUTES` | `30` | How long `/users AUTH` lasts after the last request |
+    | `MAX_TEST_SESSIONS` | `10` | Test sessions active at once |
+    | `SESSION_IDLE_MINUTES` | `30` | Idle test sessions end; ended sessions' data is deleted this long after |
+    | `SETUPS_PER_MINUTE` | `20` | `/test/setup` calls per client IP per minute |
+    | `CODE_COVERAGE` | on | `off` stops measuring code coverage for `/test/report` |
+    | `INGEST_CORE_API_TOKEN` / `NOTIF_CORE_API_TOKEN` | none | Bearer tokens for `/ingest/*` and `/notif/*`; unset means those routes always answer 401 |
+
+servers:
+  - url: http://localhost/system
+    description: Local Docker Compose stack, through Caddy (which strips /system)
+  - url: https://sec-check.andrew-dile.net/system
+    description: Deployed site
+  - url: http://localhost:3001
+    description: Core API directly (local development)
+
+tags:
+  - name: Health
+  - name: Incidents
+  - name: Tickets
+  - name: Notifier
+    description: Not in the shared pod spec; kept for this system.
+  - name: Logs
+  - name: Teams
+  - name: Users
+  - name: Dependencies
+  - name: Reset
+  - name: Tester
+    description: Cross-team tester interface (tester spec).
+  - name: Services
+    description: Called only by the ingestion worker and notification service, with bearer tokens.
+
+paths:
+  # --------------------------------------------------------------------------- health
+  /health:
+    get:
+      tags: [Health]
+      operationId: health
+      summary: Liveness
+      description: Always answers while the process runs. Doesn't check the database.
+      responses:
+        '200':
+          description: Running
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: ok }
+
+  # --------------------------------------------------------------------------- incidents
+  /incidents:
+    post:
+      tags: [Incidents]
+      operationId: incidents
+      summary: Create, edit, read, list or export (Form 8-K) incidents
+      description: |
+        For every method but `LIST`, `Incident_ID` and `Timestamp` are required and checked,
+        even where they aren't otherwise used (`GET`, `FORM_8K`, and `Timestamp` on `EDIT`).
+        `Materiality`, `Severity`, `Urgency` and `Dependency` are checked whenever present.
+
+        **Filing deadline.** The first time an incident becomes `MATERIAL` (on `NEW` or
+        `EDIT`), the Core API records when, and sets `Filing_Deadline` to 4 business days later
+        (New York date; weekends and the stored business holidays skipped). It never restarts,
+        even if the incident is set back and forth.
+      parameters:
+        - $ref: '#/components/parameters/XUser'
+        - $ref: '#/components/parameters/XSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/IncidentNew'
+                - $ref: '#/components/schemas/IncidentEdit'
+                - $ref: '#/components/schemas/IncidentGet'
+                - $ref: '#/components/schemas/IncidentForm8k'
+                - $ref: '#/components/schemas/IncidentList'
+              discriminator:
+                propertyName: Method
+                mapping:
+                  NEW: '#/components/schemas/IncidentNew'
+                  EDIT: '#/components/schemas/IncidentEdit'
+                  GET: '#/components/schemas/IncidentGet'
+                  FORM_8K: '#/components/schemas/IncidentForm8k'
+                  LIST: '#/components/schemas/IncidentList'
+            examples:
+              new:
+                value:
+                  Method: NEW
+                  Incident_ID: '859866259523'
+                  Description: Ransomware encrypted the billing database.
+                  Dependency: okta sso
+                  Severity: HIGH
+                  Timestamp: '2026-12-09T14:30:00-05:00'
+              edit:
+                value:
+                  Method: EDIT
+                  Incident_ID: '859866259523'
+                  Description: Ransomware encrypted the billing database.
+                  Materiality: MATERIAL
+                  Note: Customer payment data affected.
+                  Timestamp: '2026-12-09T15:00:00Z'
+      responses:
+        '200':
+          description: |
+            `NEW` (`Status: Created`), `EDIT` (`Edited`) and `GET` (`Data Fetched`) return an
+            `Incident`. `LIST` returns `IncidentListResponse`; `FORM_8K` returns `Form8k`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Incident'
+                  - $ref: '#/components/schemas/IncidentListResponse'
+                  - $ref: '#/components/schemas/Form8k'
+        '400':
+          description: |
+            | `Error` | When | `Message` |
+            |---|---|---|
+            | `INVALID_DATA` | `Incident_ID` missing, not a string, empty or over 64 characters | `Incident_ID is invalid.` |
+            | `INVALID_DATA` | `Timestamp` missing or not RFC 3339 with an offset | `Timestamp must be RFC 3339 with an offset, e.g. 2026-09-25T20:00:00Z or 2026-09-25T16:00:00-04:00.` |
+            | `INVALID_DATA` | `Timestamp` names an impossible date or time (e.g. Feb 30) | `Timestamp is not a real date and time.` |
+            | `INVALID_DATA` | `Timestamp` more than 5 seconds in the future | `Timestamp cannot be set in the future.` |
+            | `INVALID_DATA` | `Materiality` / `Severity` / `Urgency` not one of its values | `<Field> must be one of <values>.` |
+            | `INVALID_DATA` | `Dependency` (or `Dependency_Name`) not a string or over 255 characters | `Dependency must be a string of at most 255 characters.` |
+            | `INVALID_DATA` | `NEW`/`EDIT` without a string `Description` | `Description is required.` |
+            | `INVALID_DATA` | `Description` over 5000 characters | `Description must be at most 5000 characters.` |
+            | `INVALID_DATA` | `Note` not a string or over 5000 characters | `Note must be a string of at most 5000 characters.` |
+            | `INVALID_DATA` | `EDIT` changes `Materiality` away from `MATERIAL` without a non-blank `Note` | `A Note is required to change Materiality away from MATERIAL.` |
+            | `INVALID_DATA` | `FORM_8K` on an incident that isn't `MATERIAL` | `Form 8-K export is only available for incidents marked MATERIAL.` |
+            | `INVALID_DATA` | `Method` missing or unknown | `Method must be one of NEW, EDIT, GET, FORM_8K.` |
+            | `UUID_EXISTS` | `NEW` with an `Incident_ID` that's taken | `The provided Incident_ID already exists in the system.` |
+            | `UUID_DNE` | `EDIT`, `GET` or `FORM_8K` for an unknown incident | `The specified Incident_ID does not exist.` |
+
+            Plus the header errors (`X-User`, `X-Session-ID`) and `Body is not valid JSON.`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # --------------------------------------------------------------------------- tickets
+  /tickets:
+    post:
+      tags: [Tickets]
+      operationId: tickets
+      summary: Create, edit, read or list tickets
+      description: |
+        Tickets belong to an incident and are numbered 1, 2, ... per incident. Every `EDIT`
+        adds a new version; versions are never changed or deleted.
+
+        - Weak ID (`Ticket_number`): `<Incident_ID>_<ticket>`, e.g. `859866259523_2`.
+        - Strong ID (`Ticket_ID`): `<Incident_ID>_<ticket>_<version>`, e.g. `859866259523_2_3`.
+
+        For every method but `LIST`, `Incident_ID` and `Timestamp` are required and checked
+        (see `/incidents`). `Timestamp` is the ticket's report time on `NEW` and otherwise
+        unused. `Ticket_severity`, `Ticket_urgency` and `Team_list` are checked whenever
+        present, and every team in `Team_list` must exist (`/teams NEW`).
+      parameters:
+        - $ref: '#/components/parameters/XUser'
+        - $ref: '#/components/parameters/XSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/TicketNew'
+                - $ref: '#/components/schemas/TicketEdit'
+                - $ref: '#/components/schemas/TicketGet'
+                - $ref: '#/components/schemas/TicketList'
+              discriminator:
+                propertyName: Method
+                mapping:
+                  NEW: '#/components/schemas/TicketNew'
+                  EDIT: '#/components/schemas/TicketEdit'
+                  GET: '#/components/schemas/TicketGet'
+                  LIST: '#/components/schemas/TicketList'
+            examples:
+              new:
+                value:
+                  Method: NEW
+                  Incident_ID: '859866259523'
+                  Description: Contain the billing database.
+                  Ticket_severity: HIGH
+                  Team_list: [CYBER1]
+                  Timestamp: '2026-12-09T15:05:00Z'
+      responses:
+        '200':
+          description: |
+            `NEW` (`Status: Logged`), `EDIT` (`Edited`) and `GET` (`Displayed`) return a
+            `Ticket`. `LIST` returns `TicketListResponse`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Ticket'
+                  - $ref: '#/components/schemas/TicketListResponse'
+        '400':
+          description: |
+            | `Error` | When | `Message` |
+            |---|---|---|
+            | `INVALID_DATA` | `Incident_ID` or `Timestamp` invalid | As for `/incidents` |
+            | `INVALID_DATA` | `Ticket_severity` / `Ticket_urgency` / `Ticket_Claim` (LIST) not one of its values | `<Field> must be one of <values>.` |
+            | `INVALID_DATA` | `Team_list` not a list of strings | `Team_list must be a list of team names.` |
+            | `INVALID_DATA` | `Team_list` names a team that doesn't exist | `Team_list has unknown team: <names>. Create it with /teams first.` |
+            | `INVALID_DATA` | `NEW`/`EDIT` without a string `Description` | `Description is required.` |
+            | `INVALID_DATA` | `Description` over 5000 characters | `Description must be at most 5000 characters.` |
+            | `INVALID_DATA` | `Ticket_number` (`EDIT`/`GET`) malformed | `Ticket_number is invalid.` |
+            | `INVALID_DATA` | `Ticket_number` is for a different incident | `Ticket_number does not belong to Incident_ID.` |
+            | `INVALID_DATA` | `Method` missing or unknown | `Method must be one of NEW, EDIT, GET.` |
+            | `UUID_DNE` | The incident doesn't exist | `The specified Incident_ID does not exist.` |
+            | `UUID_DNE` | The ticket (or that version) doesn't exist | `The specified ticket does not exist.` |
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # --------------------------------------------------------------------------- notifier
+  /notifier:
+    post:
+      tags: [Notifier]
+      operationId: notifier
+      summary: Notify teams about a ticket, or claim it for a team
+      description: |
+        Not in the shared pod spec. Checked in this order: `Team_Names`, `Ticket_Number`, that
+        the teams exist, then `Method`.
+
+        - `NOTIFY` records that each team was notified about the ticket. It doesn't send
+          anything: real notices go to team contacts through the notification service.
+        - `CLAIM` takes exactly one team. A ticket can be claimed once; claiming again for the
+          same team succeeds, for another team fails.
+      parameters:
+        - $ref: '#/components/parameters/XUser'
+        - $ref: '#/components/parameters/XSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Method, Ticket_Number, Team_Names]
+              properties:
+                Method: { enum: [NOTIFY, CLAIM] }
+                Ticket_Number:
+                  type: string
+                  pattern: '^.+_\d+$'
+                  description: Weak ticket ID, `<Incident_ID>_<ticket>`. The ticket number is read after the last `_`.
+                Team_Names:
+                  type: array
+                  minItems: 1
+                  items: { type: string }
+                  description: Existing teams. Exactly one for `CLAIM`.
+            example: { Method: CLAIM, Ticket_Number: '859866259523_1', Team_Names: [CYBER1] }
+      responses:
+        '200':
+          description: 'Notified (`Status: Notified team`) or claimed (`Status: Claimed ticket`).'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [UUID, Ticket_Number, Status]
+                properties:
+                  UUID:
+                    oneOf: [{ type: integer }, { type: string }]
+                    description: The Incident_ID; a number if it's 1-15 digits, else the string.
+                  Ticket_Number: { type: string }
+                  Status: { enum: [Notified team, Claimed ticket] }
+        '400':
+          description: |
+            | `Error` | When | `Message` |
+            |---|---|---|
+            | `INVALID_DATA` | `Team_Names` present but not a list of strings | `Team_Names must be a list of team names.` |
+            | `INVALID_DATA` | `Team_Names` missing or empty | `Team_Names invalid data type` |
+            | `INVALID_DATA` | `Ticket_Number` not `<incident>_<digits>` | `Ticket_Number is invalid.` |
+            | `INVALID_DATA` | The incident part is over 64 characters | `Incident_ID is invalid.` |
+            | `INVALID_DATA` | A team doesn't exist | `Team_Names has unknown team: <names>. Create it with /teams first.` |
+            | `INVALID_DATA` | `CLAIM` with more than one team | `CLAIM takes exactly one team.` |
+            | `INVALID_DATA` | `CLAIM` on a ticket another team claimed | `Ticket is already claimed by <team>.` |
+            | `INVALID_DATA` | `Method` missing or unknown | `Method must be one of CLAIM, NOTIFY.` |
+            | `UUID_DNE` | The incident doesn't exist (`CLAIM`) | `The specified Incident_ID does not exist.` |
+            | `UUID_DNE` | The ticket doesn't exist | `The specified ticket does not exist.` |
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # --------------------------------------------------------------------------- logs
+  /logs:
+    post:
+      tags: [Logs]
+      operationId: logs
+      summary: An incident's current state, ticket IDs and audit entries
+      description: |
+        No `Method`. `Timestamp` is required and checked but unused. `Audit_Entries` is an
+        extension. The read itself is audited.
+      parameters:
+        - $ref: '#/components/parameters/XUser'
+        - $ref: '#/components/parameters/XSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Incident_ID, Timestamp]
+              properties:
+                Incident_ID: { $ref: '#/components/schemas/IncidentId' }
+                Timestamp: { $ref: '#/components/schemas/Timestamp' }
+      responses:
+        '200':
+          description: 'The log (`Status: Log Retrieved`).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogResponse' }
+        '400':
+          description: |
+            | `Error` | When | `Message` |
+            |---|---|---|
+            | `INVALID_DATA` | `Incident_ID` or `Timestamp` invalid | As for `/incidents` |
+            | `UUID_DNE` | Unknown incident | `The specified Incident_ID does not exist.` |
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # --------------------------------------------------------------------------- teams
+  /teams:
+    post:
+      tags: [Teams]
+      operationId: teams
+      summary: Create, delete, read and list teams; manage members and contacts
+      description: |
+        Only teams created here can be used on tickets and in `/notifier`. A reset leaves no
+        teams. `GET`, `LIST`, `ADD_CONTACT` and `REMOVE_CONTACT` are extensions.
+
+        **Contacts** are where the notification service sends a team's notices about new
+        incidents (members are never notified directly). A team with no contacts gets one
+        notice in the notification service's log. Webhook URLs work like passwords, so they're
+        only ever returned masked (`https://hooks.slack.com/…WXYZ`); email addresses are
+        returned as is.
+
+        For every method but `LIST`, `Team_Name` is checked first.
+      parameters:
+        - $ref: '#/components/parameters/XUser'
+        - $ref: '#/components/parameters/XSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/TeamNew'
+                - $ref: '#/components/schemas/TeamDelete'
+                - $ref: '#/components/schemas/TeamGet'
+                - $ref: '#/components/schemas/TeamList'
+                - $ref: '#/components/schemas/TeamAddUser'
+                - $ref: '#/components/schemas/TeamRemoveUser'
+                - $ref: '#/components/schemas/TeamAddContact'
+                - $ref: '#/components/schemas/TeamRemoveContact'
+              discriminator:
+                propertyName: Method
+                mapping:
+                  NEW: '#/components/schemas/TeamNew'
+                  DELETE: '#/components/schemas/TeamDelete'
+                  GET: '#/components/schemas/TeamGet'
+                  LIST: '#/components/schemas/TeamList'
+                  ADD_USER: '#/components/schemas/TeamAddUser'
+                  REMOVE_USER: '#/components/schemas/TeamRemoveUser'
+                  ADD_CONTACT: '#/components/schemas/TeamAddContact'
+                  REMOVE_CONTACT: '#/components/schemas/TeamRemoveContact'
+      responses:
+        '200':
+          description: The shape depends on `Method`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/TeamStatusResponse'
+                  - $ref: '#/components/schemas/TeamResponse'
+                  - $ref: '#/components/schemas/TeamListResponse'
+                  - $ref: '#/components/schemas/TeamMemberResponse'
+                  - $ref: '#/components/schemas/TeamContactResponse'
+        '400':
+          description: |
+            | `Error` | When | `Message` |
+            |---|---|---|
+            | `INVALID_DATA` | `Team_Name` missing, blank, over 64 characters, or with leading/trailing whitespace | `Team_Name must be 1-64 characters without leading or trailing spaces.` |
+            | `INVALID_DATA` | `Username` invalid (`ADD_USER`, `REMOVE_USER`) | `Username must be 1-64 characters without leading or trailing spaces.` |
+            | `INVALID_DATA` | `Contact_Channel` not `email`, `slack` or `ms_teams` | `Contact_Channel must be one of email, slack, ms_teams.` |
+            | `INVALID_DATA` | `Contact` missing or empty | `Contact must be a non-empty string.` |
+            | `INVALID_DATA` | `email` contact not an address, or over 255 characters | `Contact must be an email address.` |
+            | `INVALID_DATA` | Webhook contact over 1024 characters | `Contact must be at most 1024 characters.` |
+            | `INVALID_DATA` | Webhook contact not a URL | `Contact must be a webhook URL.` |
+            | `INVALID_DATA` | Webhook not `https://`, has credentials, or on the wrong host (`slack`: `hooks.slack.com`; `ms_teams`: `*.logic.azure.com` or `*.api.powerplatform.com`) | `Contact isn't a Slack webhook URL.` / `Contact isn't a Teams Workflows webhook URL.` |
+            | `INVALID_DATA` | The team already has that contact | `The team already has this contact.` |
+            | `INVALID_DATA` | `Contact_ID` not a positive integer | `Contact_ID must be a positive integer.` |
+            | `INVALID_DATA` | `REMOVE_CONTACT` for a contact the team doesn't have | `Team <name> has no contact <id>.` |
+            | `INVALID_DATA` | `DELETE` on a team used by tickets, notifications or claims | `Team <name> is used by existing tickets and can't be removed.` |
+            | `INVALID_DATA` | `Method` missing or unknown | `Method must be one of NEW, DELETE, ADD_USER, REMOVE_USER, ADD_CONTACT, REMOVE_CONTACT, GET, LIST.` |
+            | `TEAM_EXISTS` | `NEW` with a taken name | `The team name already exists in the system.` |
+            | `TEAM_DNE` | Any other method on an unknown team | `The team name does not exist in the system.` |
+            | `USER_DNE` | `ADD_USER` with an unknown user | `The user does not exist in the system.` |
+            | `USER_DNE` | `REMOVE_USER` for someone who isn't a member | `The user is not a member of the team.` |
+            | `USER_EXISTS` | `ADD_USER` for someone already a member | `The user is already a member of the team.` |
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # --------------------------------------------------------------------------- users
+  /users:
+    post:
+      tags: [Users]
+      operationId: users
+      summary: Create, edit, read, remove, list, authenticate or log out users
+      description: |
+        Users are who can act through `X-User`. `GET`, `LIST`, `Display_Name`,
+        `Contact_Channel`, `AUTH` and `LOGOUT` are extensions.
+
+        A reset restores the default users `alice`, `bob`, `carol`, `dana` and `core-gateway`,
+        which have no password (so `AUTH` always fails for them).
+
+        **Checking order.** `LIST` first (ignores the rest). Then `Username`. Then, for `NEW`,
+        `EDIT`, `GET` and `REMOVE`/`DELETE`, the optional fields' limits (even where unused).
+        `Method` last.
+
+        **Authentication (proof of concept).** Nothing in the Core API requires it: `AUTH` and
+        `LOGOUT` only record it for the web app to read. A user counts as authenticated while
+        set and `Authenticated_Until` is in the future. Any request with `X-User` naming an
+        authenticated user moves `Authenticated_Until` to `AUTH_TIMEOUT_MINUTES` from now.
+        Known gaps: `LOGOUT` needs only a username, and `X-User` is trusted. No lockout or rate
+        limit on `AUTH`.
+      parameters:
+        - $ref: '#/components/parameters/XUser'
+        - $ref: '#/components/parameters/XSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/UserNew'
+                - $ref: '#/components/schemas/UserEdit'
+                - $ref: '#/components/schemas/UserGet'
+                - $ref: '#/components/schemas/UserRemove'
+                - $ref: '#/components/schemas/UserList'
+                - $ref: '#/components/schemas/UserAuth'
+                - $ref: '#/components/schemas/UserLogout'
+              discriminator:
+                propertyName: Method
+                mapping:
+                  NEW: '#/components/schemas/UserNew'
+                  EDIT: '#/components/schemas/UserEdit'
+                  GET: '#/components/schemas/UserGet'
+                  REMOVE: '#/components/schemas/UserRemove'
+                  DELETE: '#/components/schemas/UserRemove'
+                  LIST: '#/components/schemas/UserList'
+                  AUTH: '#/components/schemas/UserAuth'
+                  LOGOUT: '#/components/schemas/UserLogout'
+      responses:
+        '200':
+          description: |
+            `NEW` (`Status: Created`), `EDIT` (`Edited`), `GET` (`User Received`) and `AUTH`
+            (`Authenticated`) return a `UserResponse`. `LIST` returns `UserListResponse`.
+            `REMOVE`/`DELETE` return `{Username, Status: Removed}`; `LOGOUT` returns
+            `{Username, Status: Logged out}`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/UserResponse'
+                  - $ref: '#/components/schemas/UserListResponse'
+                  - $ref: '#/components/schemas/UserStatusResponse'
+        '400':
+          description: |
+            | `Error` | When | `Message` |
+            |---|---|---|
+            | `INVALID_DATA` | `Username` missing, blank, over 64 characters, or with leading/trailing whitespace (all but `LIST`) | `Username must be 1-64 characters without leading or trailing spaces.` |
+            | `INVALID_DATA` | `AUTH` fails for any reason: unknown user, wrong/missing/empty/over-1024-character `Auth_Hash`, or a user with no password | `Invalid username or password` |
+            | `INVALID_DATA` | `Auth_Hash` not a string or over 1024 characters | `Auth_Hash must be a string of at most 1024 characters.` |
+            | `INVALID_DATA` | `Display_Name` not a string or over 255 characters | `Display_Name must be a string of at most 255 characters.` |
+            | `INVALID_DATA` | `Contact_Channel` not a string or over 32 characters | `Contact_Channel must be a string of at most 32 characters.` |
+            | `INVALID_DATA` | `Contact_Channel` is `""` | `Contact_Channel must not be empty.` |
+            | `INVALID_DATA` | `Contact` not a string or over 255 characters | `Contact must be a string of at most 255 characters.` |
+            | `INVALID_DATA` | `NEW` with `Unknown`, `ingestion-worker` or `notification-service` | `<name> is reserved.` |
+            | `INVALID_DATA` | `NEW` with `Auth_Hash` missing or `""` | `Auth_Hash is required when Method is NEW.` |
+            | `INVALID_DATA` | `Method` missing or unknown | `Method must be one of NEW, EDIT, GET, REMOVE, LIST, AUTH, LOGOUT.` |
+            | `USER_EXISTS` | `NEW` with a taken username | `The user already exists in the system.` |
+            | `USER_DNE` | `EDIT`, `GET`, `REMOVE`/`DELETE` or `LOGOUT` for an unknown user (never `AUTH`) | `The user does not exist in the system.` |
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # --------------------------------------------------------------------------- dependencies
+  /dependencies:
+    post:
+      tags: [Dependencies]
+      operationId: dependencies
+      summary: Register, check, remove or list software dependencies
+      description: |
+        The company's software dependencies, which the ingestion worker watches for
+        vulnerabilities. Uses lowercase `method` and `status`. Also served at the spec's
+        misspelling `/dependancies`. `LIST` is an extension.
+
+        On the real data (no test session), `NEW` and `REMOVE` are also sent to the ingestion
+        worker, in the background with retries; test sessions never reach the worker.
+
+        An incident's `Dependency` doesn't have to be registered here.
+      parameters:
+        - $ref: '#/components/parameters/XUser'
+        - $ref: '#/components/parameters/XSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: { enum: [NEW, MATCH, REMOVE, LIST] }
+                dp_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  description: |
+                    Required except for `LIST`. Not blank. Case and spaces are kept as given.
+                    For the worker, `vendor:product` splits at `:`, otherwise at the first
+                    space.
+            example: { method: NEW, dp_name: okta sso }
+      responses:
+        '200':
+          description: |
+            `NEW` -> `{dp_name, status: Added}`, `MATCH` -> `{dp_name, status: Exists}`,
+            `REMOVE` -> `{dp_name, status: Removed}`, `LIST` -> `{Dependencies, status: Listed}`
+            (oldest first).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [dp_name, status]
+                    properties:
+                      dp_name: { type: string }
+                      status: { enum: [Added, Exists, Removed] }
+                  - type: object
+                    required: [Dependencies, status]
+                    properties:
+                      Dependencies:
+                        type: array
+                        items: { type: string }
+                      status: { const: Listed }
+        '400':
+          description: |
+            | `Error` | When | `Message` |
+            |---|---|---|
+            | `INVALID_DATA` | `dp_name` missing, not a string, blank or over 255 characters | `dp_name is invalid.` |
+            | `INVALID_DATA` | `method` missing or unknown | `method must be one of NEW, MATCH, REMOVE.` |
+            | `DP_EXISTS` | `NEW` with a registered name | `The dependency name already exists in the system.` |
+            | `DP_DNE` | `MATCH` or `REMOVE` with an unregistered name | `The dependency name does not exist in the system.` |
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /dependancies:
+    post:
+      tags: [Dependencies]
+      operationId: dependanciesAlias
+      summary: Alias of /dependencies (the spec's spelling)
+      description: Identical to `POST /dependencies`.
+      parameters:
+        - $ref: '#/components/parameters/XUser'
+        - $ref: '#/components/parameters/XSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: { enum: [NEW, MATCH, REMOVE, LIST] }
+                dp_name: { type: string, minLength: 1, maxLength: 255 }
+      responses:
+        '200': { description: 'As for `/dependencies`.' }
+        '400':
+          description: As for `/dependencies`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # --------------------------------------------------------------------------- reset
+  /reset:
+    post:
+      tags: [Reset]
+      operationId: reset
+      summary: Wipe the data
+      description: |
+        Deletes every incident, ticket, team, contact, user, dependency and audit entry in the
+        request's scope, then restores the default users (`alice`, `bob`, `carol`, `dana`,
+        `core-gateway`) with no teams.
+
+        **With `X-Session-ID`** only that test session's copy is wiped. **Without it the real
+        data is wiped**, and the ingestion worker is told to drop every dependency. No
+        credentials are required.
+      parameters:
+        - $ref: '#/components/parameters/XUser'
+        - $ref: '#/components/parameters/XSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: { const: RESET }
+      responses:
+        '200':
+          description: Wiped.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: DB Wiped }
+        '400':
+          description: |
+            | `Error` | When | `Message` |
+            |---|---|---|
+            | `INVALID_DATA` | `method` isn't `RESET` | `Method set to invalid data type` |
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # --------------------------------------------------------------------------- tester
+  /test/setup:
+    post:
+      tags: [Tester]
+      operationId: testSetup
+      summary: Start a test session
+      description: |
+        Creates an isolated, empty copy of the data (default users only) for the session.
+        Send `X-Session-ID: <session_id>` on later requests to use it. The session ends at
+        `/test/report`, or after `SESSION_IDLE_MINUTES` without requests; its data is deleted
+        that long after it ends. A session ID can only be used once, and sessions left open
+        when the Core API restarts are ended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id]
+              properties:
+                session_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  description: Not blank.
+                setup:
+                  type: object
+                  description: Optional; accepted but not used.
+      responses:
+        '201':
+          description: Session started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session_id]
+                properties:
+                  session_id: { type: string }
+        '400':
+          description: |
+            `session_id must be a non-empty string of at most 255 characters.`,
+            `setup must be an object.` or `Body is not valid JSON.`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestError' }
+        '409':
+          description: '`Session <id> is already active.` or `Session <id> was already used.`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestError' }
+        '429':
+          description: |
+            `Too many sessions set up; try again in a minute.` (over `SETUPS_PER_MINUTE` from
+            this IP) or `<n> sessions are already running; try again later.` (`MAX_TEST_SESSIONS`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestError' }
+        '500':
+          description: '`Could not initialize the session database.` or `Unexpected error.`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestError' }
+
+  /test/report:
+    get:
+      tags: [Tester]
+      operationId: testReport
+      summary: End a test session and get its report
+      description: |
+        Ends the session if it's still active and returns its report. Asking again returns
+        the stored report until the session's data is deleted.
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestReport' }
+        '400':
+          description: '`The session_id query parameter is required.`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestError' }
+        '404':
+          description: '`Unknown session <id>.`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestError' }
+        '500':
+          description: '`Unexpected error.`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestError' }
+
+  # --------------------------------------------------------------------------- services
+  /ingest/dependencies:
+    get:
+      tags: [Services]
+      operationId: ingestListDependencies
+      summary: Every dependency, for the ingestion worker
+      description: |
+        Full contract: `ingestion_worker/core_api.openapi.yaml`. The actor in the audit log is
+        `ingestion-worker`.
+      security:
+        - ingestToken: []
+      responses:
+        '200':
+          description: Every registered dependency, in the worker's format.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/WorkerDependency' }
+        '401': { description: 'Missing or wrong token (empty body).' }
+
+  /ingest/incidents:
+    post:
+      tags: [Services]
+      operationId: ingestIncident
+      summary: Report a vulnerability that matches a dependency
+      description: |
+        Full contract: `ingestion_worker/core_api.openapi.yaml`.
+
+        A report is identified by (`source`, `external_id`). The first report creates an
+        incident with a random 12-digit `Incident_ID`, a description built from `title`,
+        `summary` and `source_url` (cut to 5000 characters), the first match as its
+        `Dependency`, and `detected_at` as its time; teams' contacts are then notified (unless
+        `backfill`). A repeat report adds any new `matched_dependencies` and notifies only if
+        some were added (unless `backfill`).
+      security:
+        - ingestToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source, external_id, title, summary, source_url, detected_at]
+              additionalProperties: true
+              properties:
+                source: { type: string }
+                external_id: { type: string }
+                title: { type: string }
+                summary: { type: string }
+                source_url: { type: string }
+                detected_at:
+                  type: string
+                  format: date-time
+                  description: Only checked to be a string; an unparseable date fails with 500.
+                matched_dependencies:
+                  type: array
+                  items:
+                    type: object
+                    required: [dependency_id]
+                    additionalProperties: true
+                    properties:
+                      dependency_id: { type: string }
+                backfill:
+                  type: boolean
+                  description: If true, store without notifying anyone.
+      responses:
+        '201':
+          description: New incident. The stored payload, with `id` (the Incident_ID) and `created_at` added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestedIncident' }
+        '200':
+          description: Already reported. The stored payload, with any new matches added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestedIncident' }
+        '400':
+          description: |
+            | `Error` | When | `Message` |
+            |---|---|---|
+            | `INVALID_DATA` | A required field missing or not a string | `<field> is required.` |
+            | `INVALID_DATA` | `matched_dependencies` not a list of objects with a string `dependency_id` | `matched_dependencies is invalid.` |
+            | `UUID_EXISTS` | 5 random IDs in a row were taken | `The provided Incident_ID already exists in the system.` |
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { description: 'Missing or wrong token (empty body).' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /notif/notifications/{id}/results:
+    post:
+      tags: [Services]
+      operationId: notificationResults
+      summary: Delivery results for a notification
+      description: |
+        Full contract: `notification_service/core_api.openapi.yaml`. The body is stored as is in
+        the incident's audit log (`NOTIFICATION_RESULTS`, actor `notification-service`).
+      security:
+        - notifToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: |
+            The notification ID the Core API sent: the Incident_ID, or
+            `<Incident_ID>:deps:<hash>` for a notice about newly matched dependencies.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200': { description: 'Recorded (empty body).' }
+        '401': { description: 'Missing or wrong token (empty body).' }
+        '404': { description: 'No such incident, or it wasn''t reported by the ingestion worker (empty body).' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+components:
+  securitySchemes:
+    ingestToken:
+      type: http
+      scheme: bearer
+      description: '`INGEST_CORE_API_TOKEN`. Compared in constant time.'
+    notifToken:
+      type: http
+      scheme: bearer
+      description: '`NOTIF_CORE_API_TOKEN`. Compared in constant time.'
+
+  parameters:
+    XUser:
+      name: X-User
+      in: header
+      required: false
+      description: |
+        The acting user, recorded in the audit log (`Unknown` if absent). Must be an existing
+        user in the request's scope. Taken on trust. Restarts the user's `AUTH` countdown if
+        they're authenticated.
+      schema: { type: string }
+    XSessionId:
+      name: X-Session-ID
+      in: header
+      required: false
+      description: An active test session from `/test/setup`; the request uses that session's data.
+      schema: { type: string }
+
+  responses:
+    InternalError:
+      description: |
+        Unexpected error, including a JSON body over 100 KB. Details are only in the server log.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { Error: INTERNAL_ERROR, Message: Unexpected error. }
+
+  schemas:
+    # ------------------------------------------------------------------ shared
+    Error:
+      type: object
+      required: [Error, Message]
+      properties:
+        Error:
+          type: string
+          enum:
+            - INVALID_DATA
+            - UUID_EXISTS
+            - UUID_DNE
+            - DP_EXISTS
+            - DP_DNE
+            - TEAM_EXISTS
+            - TEAM_DNE
+            - USER_EXISTS
+            - USER_DNE
+            - INTERNAL_ERROR
+        Message: { type: string }
+      description: |
+        Some errors can come from the database for any write: `INVALID_DATA` "Unknown team
+        name." (a team removed mid-request) and `INVALID_DATA` "A field is too long or has an
+        invalid value.". Header problems give `INVALID_DATA` "Unknown user <name>." or
+        "Session <id> is not active.", and a malformed body `INVALID_DATA` "Body is not valid JSON.".
+    TestError:
+      type: object
+      required: [message, source]
+      properties:
+        message: { type: string }
+        source: { const: system }
+
+    IncidentId:
+      type: string
+      minLength: 1
+      maxLength: 64
+      description: |
+        Any non-empty string up to 64 characters, `_` included. The web app and the ingestion
+        worker use 12 digits.
+    Timestamp:
+      type: string
+      format: date-time
+      pattern: '^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$'
+      description: |
+        RFC 3339 with a required offset (`Z` or `±hh:mm`). Must be a real date and time, and
+        no more than 5 seconds in the future.
+    Materiality: { enum: [MATERIAL, IMMATERIAL, UNDECIDED] }
+    Severity: { enum: [HIGH, MEDIUM, LOW, UNDECIDED, RESOLVED] }
+    Urgency: { enum: [URGENT, NOT_URGENT, UNDECIDED, RESOLVED] }
+    Description:
+      type: string
+      maxLength: 5000
+      description: Required on `NEW` and `EDIT` (an empty string is accepted). `EDIT` replaces it.
+    Username:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: '^\S(.*\S)?$'
+      description: 1-64 characters, no leading or trailing whitespace. Case-sensitive.
+    TeamName:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: '^\S(.*\S)?$'
+      description: 1-64 characters, no leading or trailing whitespace. Case-sensitive.
+
+    # ------------------------------------------------------------------ incidents
+    IncidentFields:
+      type: object
+      properties:
+        Materiality: { $ref: '#/components/schemas/Materiality' }
+        Severity: { $ref: '#/components/schemas/Severity' }
+        Urgency: { $ref: '#/components/schemas/Urgency' }
+        Dependency:
+          type: string
+          maxLength: 255
+          description: |
+            The affected dependency. `Dependency_Name` is accepted instead (the spec uses both);
+            if both are sent, `Dependency` wins. On `EDIT`, `""` clears it.
+        Dependency_Name: { type: string, maxLength: 255 }
+    IncidentNew:
+      allOf:
+        - $ref: '#/components/schemas/IncidentFields'
+        - type: object
+          required: [Method, Incident_ID, Description, Timestamp]
+          properties:
+            Method: { const: NEW }
+            Incident_ID: { $ref: '#/components/schemas/IncidentId' }
+            Description: { $ref: '#/components/schemas/Description' }
+            Timestamp:
+              allOf: [{ $ref: '#/components/schemas/Timestamp' }]
+              description: When the incident was reported; returned as UTC.
+      description: Materiality, Severity and Urgency default to `UNDECIDED`.
+    IncidentEdit:
+      allOf:
+        - $ref: '#/components/schemas/IncidentFields'
+        - type: object
+          required: [Method, Incident_ID, Description, Timestamp]
+          properties:
+            Method: { const: EDIT }
+            Incident_ID: { $ref: '#/components/schemas/IncidentId' }
+            Description: { $ref: '#/components/schemas/Description' }
+            Timestamp: { $ref: '#/components/schemas/Timestamp' }
+            Note:
+              type: string
+              maxLength: 5000
+              description: |
+                Extension. Why the change was made; kept in the audit log. Required (non-blank)
+                to change `Materiality` away from `MATERIAL`. The note on a change to
+                `MATERIAL` becomes the Form 8-K's `Material_Impact`.
+      description: Fields left out keep their values. `Timestamp` is checked but not stored.
+    IncidentGet:
+      type: object
+      required: [Method, Incident_ID, Timestamp]
+      properties:
+        Method: { const: GET }
+        Incident_ID: { $ref: '#/components/schemas/IncidentId' }
+        Timestamp: { $ref: '#/components/schemas/Timestamp' }
+    IncidentForm8k:
+      type: object
+      required: [Method, Incident_ID, Timestamp]
+      properties:
+        Method: { const: FORM_8K }
+        Incident_ID: { $ref: '#/components/schemas/IncidentId' }
+        Timestamp: { $ref: '#/components/schemas/Timestamp' }
+      description: Extension. Only for `MATERIAL` incidents.
+    IncidentList:
+      type: object
+      required: [Method]
+      properties:
+        Method: { const: LIST }
+      description: Extension. Every incident, oldest first.
+    Incident:
+      type: object
+      required: [Incident_ID, Description, Materiality, Severity, Urgency, Timestamp]
+      properties:
+        Incident_ID: { $ref: '#/components/schemas/IncidentId' }
+        Status: { enum: [Created, Edited, Data Fetched], description: 'Not on LIST items' }
+        Description: { type: string }
+        Dependency: { type: string, description: 'Only if set' }
+        Materiality: { $ref: '#/components/schemas/Materiality' }
+        Severity: { $ref: '#/components/schemas/Severity' }
+        Urgency: { $ref: '#/components/schemas/Urgency' }
+        Filing_Deadline:
+          type: string
+          format: date
+          description: Only while `MATERIAL`. 4 business days after the first MATERIAL determination.
+        Timestamp: { type: string, format: date-time, description: 'Reported time, UTC with milliseconds' }
+    IncidentListResponse:
+      type: object
+      required: [Incidents, Status]
+      properties:
+        Incidents:
+          type: array
+          items: { $ref: '#/components/schemas/Incident' }
+        Status: { const: Listed }
+    Form8k:
+      type: object
+      description: |
+        Form 8-K Item 1.05 material arranged from the incident, its tickets and audit log. It
+        helps prepare the filing; it doesn't complete or file it. Tickets that only record web
+        app actions (descriptions starting `INTAKE`, `EDIT` or `DECISION` followed by `:` or
+        ` by `) are left out of `Nature`.
+      required: [Incident_ID, Status, Item_1_05, Filing, Source_Tickets]
+      properties:
+        Incident_ID: { type: string }
+        Status: { const: 8-K View Assembled }
+        Item_1_05:
+          type: object
+          required: [Nature, Scope, Timing, Material_Impact]
+          properties:
+            Nature:
+              type: string
+              description: The incident's description and each ticket's latest description, blank-line separated.
+            Scope:
+              type: object
+              required: [Severity, Teams_Involved]
+              properties:
+                Severity: { $ref: '#/components/schemas/Severity' }
+                Dependency_Name: { type: string }
+                Teams_Involved:
+                  type: array
+                  items: { type: string }
+                  description: Every team on any ticket version, plus claiming teams.
+            Timing:
+              type: object
+              required: [Discovered_At, Events]
+              properties:
+                Discovered_At: { type: string, format: date-time }
+                Determined_At: { type: string, format: date-time, description: 'First MATERIAL determination' }
+                Events:
+                  type: array
+                  description: Every ticket version, oldest first.
+                  items:
+                    type: object
+                    required: [Ticket_ID, Timestamp, Summary]
+                    properties:
+                      Ticket_ID: { type: string }
+                      Timestamp: { type: string, format: date-time }
+                      Summary: { type: string, maxLength: 300 }
+            Material_Impact:
+              type: string
+              description: The notes given when the incident was set to MATERIAL.
+        Filing:
+          type: object
+          required: [Filing_Deadline]
+          properties:
+            Determined_At: { type: string, format: date-time }
+            Filing_Deadline: { type: [string, 'null'], format: date }
+        Source_Tickets:
+          type: array
+          items: { type: string }
+          description: Strong IDs of every ticket version used.
+
+    # ------------------------------------------------------------------ tickets
+    TicketFields:
+      type: object
+      properties:
+        Ticket_severity: { $ref: '#/components/schemas/Severity' }
+        Ticket_urgency: { $ref: '#/components/schemas/Urgency' }
+        Team_list:
+          type: array
+          items: { $ref: '#/components/schemas/TeamName' }
+          description: Teams responsible; each must exist.
+    WeakTicketRef:
+      type: string
+      description: |
+        `<Incident_ID>_<ticket>`, `<Incident_ID>_<ticket>_<version>`, or a bare ticket number,
+        for the request's `Incident_ID`.
+    TicketNew:
+      allOf:
+        - $ref: '#/components/schemas/TicketFields'
+        - type: object
+          required: [Method, Incident_ID, Description, Timestamp]
+          properties:
+            Method: { const: NEW }
+            Incident_ID: { $ref: '#/components/schemas/IncidentId' }
+            Description: { $ref: '#/components/schemas/Description' }
+            Timestamp: { $ref: '#/components/schemas/Timestamp' }
+      description: Next ticket number for the incident, version 1. Severity and urgency default to `UNDECIDED`, teams to none.
+    TicketEdit:
+      allOf:
+        - $ref: '#/components/schemas/TicketFields'
+        - type: object
+          required: [Method, Incident_ID, Ticket_number, Description, Timestamp]
+          properties:
+            Method: { const: EDIT }
+            Incident_ID: { $ref: '#/components/schemas/IncidentId' }
+            Ticket_number:
+              allOf: [{ $ref: '#/components/schemas/WeakTicketRef' }]
+              description: A version given here is ignored; the edit always follows the latest.
+            Description: { $ref: '#/components/schemas/Description' }
+            Timestamp: { $ref: '#/components/schemas/Timestamp' }
+      description: Adds a new version. Fields left out carry over from the latest version.
+    TicketGet:
+      type: object
+      required: [Method, Incident_ID, Ticket_number, Timestamp]
+      properties:
+        Method: { const: GET }
+        Incident_ID: { $ref: '#/components/schemas/IncidentId' }
+        Ticket_number:
+          allOf: [{ $ref: '#/components/schemas/WeakTicketRef' }]
+          description: The latest version unless one is given.
+        Timestamp: { $ref: '#/components/schemas/Timestamp' }
+    TicketList:
+      type: object
+      required: [Method]
+      properties:
+        Method: { const: LIST }
+        Team:
+          type: string
+          description: Only tickets whose latest version lists this team. Not checked to exist.
+        Ticket_Claim: { enum: [CLAIMED, UNCLAIMED] }
+      description: Extension. The latest version of every ticket, by incident then ticket number.
+    Ticket:
+      type: object
+      required:
+        - Incident_ID
+        - Ticket_ID
+        - Ticket_number
+        - UUID_Description
+        - Ticket_Description
+        - Materiality_type
+        - uuid_severity
+        - uuid_urgency
+        - ticket_severity
+        - ticket_urgency
+        - Team_List
+        - Ticket_Claim
+        - Timestamp
+      properties:
+        Incident_ID: { type: string }
+        Ticket_ID: { type: string, description: 'Strong ID: <Incident_ID>_<ticket>_<version>' }
+        Ticket_number: { type: string, description: 'Weak ID: <Incident_ID>_<ticket>' }
+        Status: { enum: [Logged, Edited, Displayed], description: 'Not on LIST items' }
+        UUID_Description: { type: string, description: 'The incident''s description' }
+        Ticket_Description: { type: string }
+        Materiality_type: { $ref: '#/components/schemas/Materiality' }
+        uuid_severity: { $ref: '#/components/schemas/Severity' }
+        uuid_urgency: { $ref: '#/components/schemas/Urgency' }
+        ticket_severity: { $ref: '#/components/schemas/Severity' }
+        ticket_urgency: { $ref: '#/components/schemas/Urgency' }
+        Team_List:
+          type: array
+          items: { type: string }
+        Ticket_Claim: { enum: [CLAIMED, UNCLAIMED] }
+        Claimed_By: { type: string, description: 'The claiming team, only if claimed' }
+        Timestamp: { type: string, format: date-time, description: 'This version''s time, UTC' }
+    TicketListResponse:
+      type: object
+      required: [Tickets, Status]
+      properties:
+        Tickets:
+          type: array
+          items: { $ref: '#/components/schemas/Ticket' }
+        Status: { const: Listed }
+
+    # ------------------------------------------------------------------ logs
+    LogResponse:
+      type: object
+      required: [Incident_ID, Description, Materiality_type, Severity, Urgency, Ticket_ID_List, Audit_Entries, Status]
+      properties:
+        Incident_ID: { type: string }
+        Description: { type: string }
+        Materiality_type: { $ref: '#/components/schemas/Materiality' }
+        Severity: { $ref: '#/components/schemas/Severity' }
+        Urgency: { $ref: '#/components/schemas/Urgency' }
+        Ticket_ID_List:
+          type: array
+          items: { type: string }
+          description: Strong IDs of every ticket version, oldest first.
+        Audit_Entries:
+          type: array
+          description: Extension. The incident's audit entries, oldest first.
+          items:
+            type: object
+            required: [Seq, Timestamp, Event, Actor, Details]
+            properties:
+              Seq: { type: integer, description: 'Position in the hash-chained log' }
+              Timestamp: { type: string, format: date-time }
+              Event:
+                type: string
+                description: e.g. INCIDENT_CREATED, INCIDENT_EDITED, INCIDENT_READ, TICKET_CREATED, TICKET_EDITED, TICKET_READ, TEAMS_NOTIFIED, TICKET_CLAIMED, NOTIFICATION_SENT, NOTIFICATION_RESULTS
+              Actor: { type: string, description: 'The X-User, a service, or Unknown' }
+              Details: { description: 'The event''s data (any JSON)' }
+        Status: { const: Log Retrieved }
+
+    # ------------------------------------------------------------------ teams
+    TeamNew:
+      type: object
+      required: [Method, Team_Name]
+      properties:
+        Method: { const: NEW }
+        Team_Name: { $ref: '#/components/schemas/TeamName' }
+    TeamDelete:
+      type: object
+      required: [Method, Team_Name]
+      properties:
+        Method: { const: DELETE }
+        Team_Name: { $ref: '#/components/schemas/TeamName' }
+      description: Removes the team, its members and contacts. Refused while tickets, notifications or claims refer to it.
+    TeamGet:
+      type: object
+      required: [Method, Team_Name]
+      properties:
+        Method: { const: GET }
+        Team_Name: { $ref: '#/components/schemas/TeamName' }
+    TeamList:
+      type: object
+      required: [Method]
+      properties:
+        Method: { const: LIST }
+    TeamAddUser:
+      type: object
+      required: [Method, Team_Name, Username]
+      properties:
+        Method: { const: ADD_USER }
+        Team_Name: { $ref: '#/components/schemas/TeamName' }
+        Username: { $ref: '#/components/schemas/Username' }
+    TeamRemoveUser:
+      type: object
+      required: [Method, Team_Name, Username]
+      properties:
+        Method: { const: REMOVE_USER }
+        Team_Name: { $ref: '#/components/schemas/TeamName' }
+        Username: { $ref: '#/components/schemas/Username' }
+    TeamAddContact:
+      type: object
+      required: [Method, Team_Name, Contact_Channel, Contact]
+      properties:
+        Method: { const: ADD_CONTACT }
+        Team_Name: { $ref: '#/components/schemas/TeamName' }
+        Contact_Channel: { enum: [email, slack, ms_teams] }
+        Contact:
+          type: string
+          minLength: 1
+          description: |
+            `email`: an email address, at most 255 characters. `slack`: an `https://` webhook on
+            `hooks.slack.com`. `ms_teams`: an `https://` Workflows webhook on
+            `*.logic.azure.com` or `*.api.powerplatform.com`. Webhooks: at most 1024
+            characters, no user name or password in the URL. A team can't have the same
+            contact twice.
+      description: Extension.
+    TeamRemoveContact:
+      type: object
+      required: [Method, Team_Name, Contact_ID]
+      properties:
+        Method: { const: REMOVE_CONTACT }
+        Team_Name: { $ref: '#/components/schemas/TeamName' }
+        Contact_ID: { type: integer, minimum: 1 }
+      description: Extension.
+    TeamContact:
+      type: object
+      required: [Contact_ID, Contact_Channel, Contact]
+      properties:
+        Contact_ID: { type: integer }
+        Contact_Channel: { enum: [email, slack, ms_teams] }
+        Contact: { type: string, description: 'Email as is; webhooks masked as https://<host>/…<last 4>' }
+    TeamStatusResponse:
+      type: object
+      required: [Team_Name, Status]
+      properties:
+        Team_Name: { type: string }
+        Status: { enum: [Created, Removed] }
+      description: NEW and DELETE.
+    TeamResponse:
+      type: object
+      required: [Team_Name, Members, Contacts, Status]
+      properties:
+        Team_Name: { type: string }
+        Members:
+          type: array
+          items: { type: string }
+          description: In the order they joined.
+        Contacts:
+          type: array
+          items: { $ref: '#/components/schemas/TeamContact' }
+        Status: { const: Team Received }
+      description: GET.
+    TeamListResponse:
+      type: object
+      required: [Team_List, Status]
+      properties:
+        Team_List:
+          type: array
+          items: { type: string }
+          description: Team names, oldest first.
+        Status: { const: Teams Listed }
+    TeamMemberResponse:
+      type: object
+      required: [Team_Name, Username, Status]
+      properties:
+        Team_Name: { type: string }
+        Username: { type: string }
+        Status: { enum: [User added, User removed] }
+    TeamContactResponse:
+      type: object
+      required: [Team_Name, Contact_ID, Status]
+      properties:
+        Team_Name: { type: string }
+        Contact_ID: { type: integer }
+        Contact_Channel: { enum: [email, slack, ms_teams], description: 'ADD_CONTACT only' }
+        Contact: { type: string, description: 'ADD_CONTACT only; masked like TeamContact' }
+        Status: { enum: [Contact added, Contact removed] }
+
+    # ------------------------------------------------------------------ users
+    Password:
+      type: string
+      maxLength: 1024
+      description: |
+        Sent as the plain password (the client doesn't hash it). Stored as
+        `scrypt$<salt>$<hash>` (random 16-byte salt, 32-byte key, N=16384, r=8, p=1) and never
+        returned. No strength rules.
+    UserProfile:
+      type: object
+      properties:
+        Display_Name: { type: string, maxLength: 255, description: 'Extension' }
+        Contact_Channel:
+          type: string
+          minLength: 1
+          maxLength: 32
+          description: Extension. Profile only (notices go to teams). Default `log`. Any non-empty value.
+        Contact: { type: string, maxLength: 255, description: 'Profile only; not used for notices' }
+    UserNew:
+      allOf:
+        - $ref: '#/components/schemas/UserProfile'
+        - type: object
+          required: [Method, Username, Auth_Hash]
+          properties:
+            Method: { const: NEW }
+            Username:
+              allOf: [{ $ref: '#/components/schemas/Username' }]
+              not: { enum: [Unknown, ingestion-worker, notification-service] }
+            Auth_Hash:
+              allOf: [{ $ref: '#/components/schemas/Password' }]
+              minLength: 1
+      description: Creates the user, not authenticated and in no teams.
+    UserEdit:
+      allOf:
+        - $ref: '#/components/schemas/UserProfile'
+        - type: object
+          required: [Method, Username]
+          properties:
+            Method: { const: EDIT }
+            Username: { $ref: '#/components/schemas/Username' }
+            Auth_Hash:
+              allOf: [{ $ref: '#/components/schemas/Password' }]
+              description: Replaces the password. `""` leaves it unchanged.
+      description: Changes only the fields given. Doesn't change whether the user is authenticated.
+    UserGet:
+      type: object
+      required: [Method, Username]
+      properties:
+        Method: { const: GET }
+        Username: { $ref: '#/components/schemas/Username' }
+    UserRemove:
+      type: object
+      required: [Method, Username]
+      properties:
+        Method: { enum: [REMOVE, DELETE] }
+        Username: { $ref: '#/components/schemas/Username' }
+      description: Removes the user and their team memberships. `DELETE` is an alias.
+    UserList:
+      type: object
+      required: [Method]
+      properties:
+        Method: { const: LIST }
+      description: Every user, oldest first.
+    UserAuth:
+      type: object
+      required: [Method, Username, Auth_Hash]
+      properties:
+        Method: { const: AUTH }
+        Username: { $ref: '#/components/schemas/Username' }
+        Auth_Hash: { $ref: '#/components/schemas/Password' }
+      description: |
+        Proof of concept. Checks the password in constant time (an unknown user still costs one
+        scrypt). On success the user is authenticated until `AUTH_TIMEOUT_MINUTES` from now.
+        Any failure gives one generic error and leaves the user's state unchanged.
+    UserLogout:
+      type: object
+      required: [Method, Username]
+      properties:
+        Method: { const: LOGOUT }
+        Username: { $ref: '#/components/schemas/Username' }
+      description: |
+        Proof of concept. Marks the user not authenticated. Succeeds if they already weren't.
+        Needs no password (known gap).
+    User:
+      type: object
+      required: [Username, Contact_Channel, Teams, Authenticated]
+      properties:
+        Username: { type: string }
+        Display_Name: { type: string, description: 'Only if set' }
+        Contact: { type: string, description: 'Only if set' }
+        Contact_Channel: { type: string }
+        Teams:
+          type: array
+          items: { type: string }
+          description: Alphabetical.
+        Authenticated: { type: boolean }
+        Authenticated_Until:
+          type: string
+          format: date-time
+          description: Only while authenticated. UTC with milliseconds.
+    UserResponse:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          required: [Status]
+          properties:
+            Status: { enum: [Created, Edited, User Received, Authenticated] }
+    UserListResponse:
+      type: object
+      required: [Users, Status]
+      properties:
+        Users:
+          type: array
+          items: { $ref: '#/components/schemas/User' }
+        Status: { const: Users Listed }
+    UserStatusResponse:
+      type: object
+      required: [Username, Status]
+      properties:
+        Username: { type: string }
+        Status: { enum: [Removed, Logged out] }
+
+    # ------------------------------------------------------------------ tester
+    TestReport:
+      type: object
+      required: [session_id, coverage, metrics]
+      properties:
+        session_id: { type: string }
+        coverage:
+          type: object
+          required: [code, component]
+          properties:
+            code:
+              type: object
+              required: [covered, total, basis]
+              properties:
+                covered: { type: [integer, 'null'] }
+                total: { type: [integer, 'null'] }
+                basis:
+                  type: string
+                  description: |
+                    What was measured: lines inside functions of the compiled build (`dist/`)
+                    that ran during the session (sessions running at the same time are named,
+                    since they count too). `covered`/`total` are null, with the reason here,
+                    when coverage is off, the Core API runs from source, or it failed.
+            component:
+              type: object
+              required: [covered, total, basis]
+              properties:
+                covered: { type: 'null' }
+                total: { type: 'null' }
+                basis:
+                  const: 'Components Tested: Core API, Database. Web app, notifier, and ingest tested separately'
+        metrics:
+          type: object
+          required: [requests]
+          properties:
+            requests:
+              type: array
+              description: One entry per operation (path and Method) used in the session.
+              items:
+                type: object
+                required: [operation, count, errors, p50_ms, p95_ms, max_ms]
+                properties:
+                  operation: { type: string, examples: ['/incidents NEW'] }
+                  count: { type: integer }
+                  errors: { type: integer, description: 'Responses with status 400 or above' }
+                  p50_ms: { type: number }
+                  p95_ms: { type: number }
+                  max_ms: { type: number }
+            ended:
+              const: idle
+              description: Present if the session ended by itself after being idle.
+
+    # ------------------------------------------------------------------ services
+    WorkerDependency:
+      type: object
+      required: [id, company_id, vendor, product]
+      properties:
+        id: { type: string, description: 'The dp_name' }
+        company_id: { const: default }
+        vendor: { type: string, description: 'Before the first `:` (or space); the whole name if neither' }
+        product: { type: string, description: 'After it; the vendor if empty' }
+        version: { type: 'null' }
+        cpe: { type: 'null' }
+        purl: { type: 'null' }
+        vendor_cik: { type: 'null' }
+    IngestedIncident:
+      type: object
+      required: [id, created_at, source, external_id, title, summary, source_url, detected_at]
+      additionalProperties: true
+      properties:
+        id: { type: string, description: 'The 12-digit Incident_ID' }
+        created_at: { type: string, format: date-time }
+        source: { type: string }
+        external_id: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        source_url: { type: string }
+        detected_at: { type: string }
+        matched_dependencies:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            properties:
+              dependency_id: { type: string }
