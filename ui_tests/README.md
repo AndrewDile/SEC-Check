@@ -41,6 +41,27 @@ page at that moment and the network calls:
 python -m playwright show-trace ui_tests/artifacts/<test name>.zip
 ```
 
+## Code coverage
+
+After the results, a run prints the web app's code coverage, e.g.
+
+```
+Web app code coverage: 340/1188 lines (28.6%) of the code inside its functions.
+```
+
+It counts the lines inside the web app's functions that ran while the tests did. The web app
+measures them itself (`web_app/secheck_web/line_coverage.py`). `webapp_coverage.py` opens a Core
+API test session when the first test starts, which no request joins, the same way `test.sh` does
+for CI's total, and reads its `/test/report` when the run ends. That means:
+
+- **It needs `WEBAPP_INBOUND_TOKEN` in `.env`.** Copy it from `.env.example` and rebuild
+  (`docker compose up -d --build api web_app`). Without it the line says "not measured (HTTP 401
+  …)" with that fix.
+- **Everything the web app answers in that time counts,** including you clicking around in a
+  browser during the run.
+- **Running one file gives that file's coverage.** Run the whole suite for the full figure.
+- **`UI_COVERAGE=off`** turns it off.
+
 ## Settings
 
 | Variable | Default | Meaning |
@@ -51,13 +72,18 @@ python -m playwright show-trace ui_tests/artifacts/<test name>.zip
 | `SLOWMO` | `0` | Milliseconds to pause between browser actions |
 | `BROWSER` | `chromium` | `firefox` or `webkit` also work (install them with `playwright install`) |
 | `UI_TIMEOUT_MS` | `10000` | How long to wait for an element |
+| `LOGS_USER`, `LOGS_PASSWORD` | unset | The `/logs` login (the plain password, not the hash). Through Caddy, `test_dashboard.py` needs them to open `/dashboard`, and skips its dashboard tests without them |
+| `UI_COVERAGE` | on | `off` stops printing the web app's code coverage after the run (see [Code coverage](#code-coverage)) |
 | `UI_ALLOW_REMOTE` | off | The tests refuse non-localhost URLs, because they wipe the database. `1` allows them. |
 
 ## What's covered
 
 | File | Workflows |
 |---|---|
-| `test_login.py` | Proof-of-concept login: creating an account, mismatched passwords, logging in and staying logged in after a reload, logging out, wrong passwords and default users refused, being sent back to login after a logout elsewhere (on the next action and on refresh), dev mode, accessibility, and the `/login`, `/register`, `/logout` routes |
+| `test_login.py` | Proof-of-concept login: creating an account, mismatched passwords, logging in and staying logged in after a reload, logging out, wrong passwords and default users refused, being sent back to login after a logout elsewhere (on the next action and on refresh), dev mode, accessibility, the `/login`, `/register`, `/logout` routes, and that a kept-alive connection doesn't carry one request's user over to the next |
+| `test_webapp_api.py` | The Web App API without a browser, for what the UI never sends: the routes it doesn't call (one ticket, the plain log, a discovery time, filtering and paging incidents), permission and rule rejections, the contract's input checks and their messages, and request handling (redirects, 404/405, bad JSON, signing in by header or cookie, a removed user in login mode, the sign-in routes' required fields, the dashboard's routes) |
+| `test_webapp_coverage.py` | The coverage line printed after a run (needs no running stack) |
+| `test_dashboard.py` | Latency timing and the dashboard: the `Server-Timing` header, recording and summarizing timing records, rejecting impossible ones, the dashboard closed without the login, a real click showing up on the dashboard, Refresh, and accessibility |
 | `test_signin_and_navigation.py` | Sign-in prompt, choosing a user, hidden service account, sign-in remembered, navigation, Core API status |
 | `test_incidents.py` | Reporting an incident (all fields, chosen ID, required description, cancel), long descriptions with "Show more", the incident list, opening by ID, unknown ID, editing details, unregistered dependency |
 | `test_tickets.py` | Logging a ticket, required details, updating (new version), full log of every version, notifying teams, claiming, audit entries |
