@@ -1,0 +1,31 @@
+/* The latency dashboard (/dashboard). Builds on the web app's styles.css. */
+.dash-title { color: #fff; font-weight: 600; }
+#legend-heading { margin-bottom: 0; }
+.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .5rem 1.5rem; margin: 1rem 0; }
+.legend dt { font-weight: 600; }
+.legend dd { margin: 0; color: var(--muted); font-size: .875rem; }
+.swatch { display: inline-block; width: .9em; height: .9em; margin-right: .4em; vertical-align: -.1em; border-radius: 2px; }
+.dash-bar { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.dash-bar p { margin: 0; }
+.table-wrap { overflow-x: auto; }
+.table-wrap:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+#actions { width: 100%; border-collapse: collapse; }
+#actions th, #actions td { padding: .5rem .6rem; border-bottom: 1px solid var(--rule-soft); text-align: left; vertical-align: top; }
+#actions .num { text-align: right; white-space: nowrap; }
+#actions tbody th { font-size: 1rem; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.scroll-hint { display: none; margin-top: 0; }
+@media (max-width: 52rem) { .scroll-hint { display: block; } }
+.parts { display: flex; height: .9rem; min-width: 10rem; border-radius: 2px; overflow: hidden; background: var(--rule-soft); }
+.parts span { display: block; height: 100%; }
+/* White gaps keep the parts apart in grayscale or for colour-blind users; the values are written out below */
+.parts span + span { border-left: 2px solid var(--surface); }
+.part-list { list-style: none; margin: .35rem 0 0; padding: 0; font-size: .8rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0 .8rem; }
+/* Each at least 3:1 against white (WCAG 1.4.11); the values are also written out next to the bar */
+.part-browser { background: #1f5f8b; }
+.part-network { background: #8a6a12; }
+.part-webapp { background: #2f6b4f; }
+.part-core { background: #9e1b32; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 1rem; margin: 0 0 1rem; }
+.stats div { border-left: 4px solid var(--rule); padding-left: .75rem; }
+.stats dt { color: var(--muted); font-size: .875rem; }
+.stats dd { margin: 0; font-size: 1.5rem; font-weight: 600; }

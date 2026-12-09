@@ -64,6 +64,8 @@ Useful URLs:
 | `auth_mode` | `SECHECK_AUTH_MODE` | `dev` |
 | `log_requests` | `SECHECK_LOG_REQUESTS` | `true` |
 
+**Latency dashboard.** `/dashboard` (behind the `/logs` login, through Caddy) shows how long users wait after each kind of action and where the time goes: browser, network, web app or Core API. `app.js` times each action and sends a record to `POST /webapp/v1/timings`, using the `Server-Timing` header every `/webapp/v1` response now carries. See `secheck_web/timing.py` and `docs/pages/services/web-app.md`.
+
 **Sign-in is a proof of concept.** The sign-in page logs in with a username and password through the Core API's `/users AUTH` (or creates an account with `NEW` then `AUTH`), and **Log out** calls `LOGOUT`. Requests then carry `X-User` and `X-Sign-In: password`, and the web app sends the user back to the login page once the Core API says they're no longer authenticated. A **dev mode** on the same page keeps the old pick-a-name sign-in with no password. Neither is secure yet (see `docs/pages/limitations.md`, gap G-6). `core-gateway` is the service user a Core API signs in as when it forwards calls to the Web App (see "gateway mode" in `../Web Dev/README.md`).
 
 ## Teams

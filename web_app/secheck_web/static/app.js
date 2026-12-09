@@ -61,6 +61,117 @@ function formData(form, arrays = []) {
 const weakId = ticketId => String(ticketId).replace(/_\d+$/, "");
 const enc = encodeURIComponent;
 
+// ------------------------------------------------------------------ latency timing (/dashboard)
+/* Each user action (a click on a button, link or row, a form submit, a choice in a list, going
+ * back or forward, or loading the page) is timed from the event until the page has redrawn after
+ * its last request. Each request's Server-Timing header says how much of it the web app spent
+ * working and how much waiting on the Core API; the rest of the request is the network, and the
+ * rest of the action is the browser. One record per action that made a request goes to
+ * POST /timings, and /dashboard summarizes them. See secheck_web/timing.py. */
+const timing = { current: null, next: 1 };
+const QUIET_MS = 300; // an action ends once no request follows its redraw for this long
+
+/** Start timing an action. An action that started moments ago and hasn't made a request yet
+ *  (a click whose form is about to submit, or a link about to change the page) is the same one. */
+function startAction(name, rename = true, start = performance.now()) {
+  const a = timing.current;
+  if (a && !a.calls.length && !a.pending && start - a.start < 100) {
+    if (rename) a.name = name;
+    return;
+  }
+  if (a) clearTimeout(a.quiet); // a new action before the last one finished: drop the last one
+  timing.current = { id: timing.next++, name, start, calls: [], pending: 0, painted: 0, quiet: null };
+}
+
+function actionName(el) {
+  const named = el.closest("[data-testid]");
+  return named ? named.dataset.testid : (el.textContent || "").trim().slice(0, 40) || el.tagName.toLowerCase();
+}
+
+document.addEventListener("click", ev => {
+  const el = ev.target.closest && ev.target.closest("button, a[href], tr.link, summary");
+  if (el) startAction(actionName(el));
+}, true);
+document.addEventListener("submit", ev => startAction(actionName(ev.target)), true);
+document.addEventListener("change", ev => { if (ev.target.matches("select")) startAction(actionName(ev.target)); }, true);
+window.addEventListener("hashchange", () => {
+  const page = (location.hash || "#/incidents").replace(/^#\/?/, "").split("/");
+  startAction(`open ${page[0] || "incidents"}${page[1] ? "/:id" : ""}`, false);
+}, true);
+startAction("page-load", true, 0); // from when the browser started loading the page
+
+/** Called by api() around each request made during an action. */
+function requestStarted() {
+  const a = timing.current;
+  if (!a) return null;
+  a.pending++;
+  clearTimeout(a.quiet);
+  return { action: a, start: performance.now() };
+}
+
+function requestEnded(call, res) {
+  if (!call) return;
+  const a = call.action;
+  const t = { webapp: 0, core: 0, corecalls: 0 };
+  const header = (res && res.headers.get("Server-Timing")) || "";
+  for (const m of header.matchAll(/(\w+)(?:;dur=([\d.]+))?(?:;desc="([^"]*)")?/g)) {
+    if (m[1] in t) t[m[1]] = Number(m[2] !== undefined ? m[2] : m[3]) || 0;
+  }
+  a.calls.push({ start: call.start, end: performance.now(), ...t });
+  if (--a.pending === 0 && timing.current === a) {
+    // After the code that uses the response has run and the browser has painted the result
+    requestAnimationFrame(() => setTimeout(() => {
+      if (timing.current !== a || a.pending) return;
+      a.painted = performance.now();
+      clearTimeout(a.quiet);
+      a.quiet = setTimeout(() => finishAction(a), QUIET_MS);
+    }, 0));
+  }
+}
+
+function finishAction(a) {
+  if (timing.current !== a) return;
+  timing.current = null;
+  if (!a.calls.length) return;
+  // Time spent with at least one request open. Requests that overlap share it in proportion.
+  const spans = a.calls.map(c => [c.start, c.end]).sort((x, y) => x[0] - y[0]);
+  let waiting = 0, from = -Infinity, to = -Infinity;
+  for (const [s, e] of spans) {
+    if (s > to) { waiting += to - from > 0 ? to - from : 0; from = s; to = e; } else to = Math.max(to, e);
+  }
+  waiting += to - from;
+  const sum = { network: 0, webapp: 0, core: 0, requests: 0 };
+  for (const c of a.calls) {
+    const dur = c.end - c.start;
+    const webapp = Math.min(c.webapp, dur);
+    const core = Math.min(c.core, webapp);
+    sum.network += dur - webapp;
+    sum.webapp += webapp - core;
+    sum.core += core;
+    sum.requests += dur;
+  }
+  const scale = sum.requests > waiting ? waiting / sum.requests : 1;
+  const round = v => Math.max(0, Math.round(v * 10) / 10);
+  const parts = {
+    Network_ms: round(sum.network * scale),
+    WebApp_ms: round(sum.webapp * scale),
+    Core_ms: round(sum.core * scale),
+  };
+  parts.Browser_ms = round(a.painted - a.start - parts.Network_ms - parts.WebApp_ms - parts.Core_ms);
+  const record = {
+    Action: a.name.replace(/[^A-Za-z0-9 _.:#/-]/g, "").slice(0, 64) || "action",
+    Total_ms: round(parts.Browser_ms + parts.Network_ms + parts.WebApp_ms + parts.Core_ms),
+    ...parts,
+    Requests: Math.min(a.calls.length, 100),
+    Core_Calls: Math.min(a.calls.reduce((n, c) => n + c.corecalls, 0), 1000),
+  };
+  // Not through api(), so sending it isn't timed itself. The reply is read so the request
+  // finishes: an unread one stays open, and the UI tests' "network idle" would never come.
+  fetch(BASE + "/timings", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(record),
+  }).then(res => res.text()).catch(() => { /* timing is best effort */ });
+}
+
 // ------------------------------------------------------------------ API + notices
 async function api(method, path, body) {
   const headers = { "Accept": "application/json" };
@@ -68,12 +179,15 @@ async function api(method, path, body) {
   if (state.mode === "password") headers["X-Sign-In"] = "password";
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res;
+  const call = requestStarted();
   try {
     res = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (e) {
+    requestEnded(call, null);
     throw Object.assign(new Error("The Web App is not reachable."), { data: { Error: "UPSTREAM_UNAVAILABLE", Message: "The Web App server is not reachable. Is run.py still running?" } });
   }
   const data = await res.json().catch(() => ({ Error: "UPSTREAM_UNAVAILABLE", Message: `Unexpected response (HTTP ${res.status}).` }));
+  requestEnded(call, res);
   if (res.status === 401 && state.user && state.mode === "password" && path !== "/logout") {
     // Logged out or timed out in the Core API: back to the login page
     state.user = null;

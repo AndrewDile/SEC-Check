@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Latency – SEC-Check</title>
+  <link rel="icon" type="image/png" href="/app/logo.png">
+  <link rel="stylesheet" href="/app/styles.css">
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/app/" data-testid="brand">SEC-Check</a>
+    <span class="dash-title">Latency dashboard</span>
+  </header>
+  <main id="main" class="main" data-testid="main">
+    <h1>How long users wait</h1>
+    <p class="muted">
+      Each row is one kind of user action in the web app, timed in the browser from the click (or page load)
+      until the page has redrawn. The parts show where that time went.
+    </p>
+    <h2 id="legend-heading">What each part means</h2>
+    <dl class="legend">
+      <div><dt><span class="swatch part-browser" aria-hidden="true"></span>Browser</dt>
+        <dd>Loading the page, running the app's code and redrawing</dd></div>
+      <div><dt><span class="swatch part-network" aria-hidden="true"></span>Network</dt>
+        <dd>Between the browser and the web app: the internet, the Cloudflare tunnel and Caddy</dd></div>
+      <div><dt><span class="swatch part-webapp" aria-hidden="true"></span>Web app</dt>
+        <dd>The web app's own work</dd></div>
+      <div><dt><span class="swatch part-core" aria-hidden="true"></span>Core API</dt>
+        <dd>Waiting on the Core API, including its database</dd></div>
+    </dl>
+    <div class="dash-bar">
+      <p id="coverage" data-testid="dash-coverage" role="status">Loading…</p>
+      <button type="button" id="refresh" data-testid="dash-refresh">Refresh</button>
+    </div>
+    <section class="panel" id="overall" data-testid="dash-overall" hidden aria-labelledby="overall-heading">
+      <h2 id="overall-heading">All actions</h2>
+      <div id="overall-body"></div>
+    </section>
+    <section class="panel" aria-labelledby="actions-heading">
+      <h2 id="actions-heading">By action, slowest first</h2>
+      <p class="scroll-hint muted">On a narrow screen the table scrolls sideways to show every column.</p>
+      <p id="empty" class="muted" data-testid="dash-empty" hidden>
+        No timings yet. Use the web app, then press Refresh.
+      </p>
+      <!-- Focusable, so keyboard users can scroll it sideways on a narrow screen -->
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Table of wait times, scrolls sideways" data-testid="dash-table-region">
+        <table id="actions" data-testid="dash-actions" hidden>
+          <caption class="sr-only">Wait times per action, slowest first</caption>
+          <thead>
+            <tr>
+              <th scope="col">Action</th>
+              <th scope="col" class="num">Count</th>
+              <th scope="col" class="num">Median</th>
+              <th scope="col" class="num">95th percentile</th>
+              <th scope="col" class="num">Slowest</th>
+              <th scope="col">Average breakdown</th>
+              <th scope="col">Largest part</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <footer class="footer">
+    <span>Timings are kept in memory and reset when the web app restarts.</span>
+  </footer>
+  <script src="dashboard.js"></script>
+</body>
+</html>
