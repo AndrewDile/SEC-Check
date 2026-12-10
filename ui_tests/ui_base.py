@@ -144,6 +144,12 @@ def _check_targets() -> None:
         raise RuntimeError(
             "The Web App can't reach its Core API: %s" % health.get("Core_API_Detail")
         )
+    with urllib.request.urlopen(WEB_URL + "/webapp/v1/test-mode", timeout=10) as r:
+        if json.loads(r.read()).get("Test_Mode") is False:
+            raise RuntimeError(
+                "Test mode is off, so dev mode and /system are closed. Turn it on at "
+                "%s/dashboard/ to run the UI tests." % WEB_URL
+            )
     webapp_coverage.start(CORE_URL)  # once per run; printed when the run ends
 
 

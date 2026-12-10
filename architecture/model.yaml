@@ -19,7 +19,7 @@ services:
 
 connections:
   # Caddy routes (Caddyfile)
-  - { from: caddy, to: web_app, why: "every path not listed below, and /dashboard* behind basic_auth" }
+  - { from: caddy, to: web_app, why: "every path not listed below, /dashboard* behind basic_auth, and the test mode check before /system/*" }
   - { from: caddy, to: api, why: "/system/*" }
   - { from: caddy, to: tester, why: "/tester/*" }
   - { from: caddy, to: logs, why: "/logs*, behind basic_auth" }

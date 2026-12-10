@@ -409,6 +409,12 @@ class CoreClient:
         body = {"Team_Name": team_name, "Method": "REMOVE_USER", "Username": username}
         return self._post(PATH_TEAMS, body, steps)
 
+    # ------------------------------------------------------------------ reset
+    def reset(self, steps=None) -> Dict[str, Any]:
+        """Wipe the real data (the dashboard's Reset database button). No X-Session-ID, so not a
+        test session's copy: every incident, ticket, team, user and dependency goes."""
+        return self._post("/reset", {"method": "RESET"}, steps)
+
     # ------------------------------------------------------------------ users
     # Read only: the Web App uses them for each user's Teams (membership.py).
     def user_list(self, steps) -> List[Dict[str, Any]]:

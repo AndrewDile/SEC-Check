@@ -19,6 +19,9 @@ Only the tests need this; the Web App and its container stay dependency-free.
 
 ## Run
 
+Test mode must be on (it is after every restart; see the switch at `/dashboard/`), because the
+tests use dev mode and `/system`. They stop with a message if it's off.
+
 ```powershell
 docker compose up -d --build                       # from the repo root
 python -m unittest discover -s ui_tests -v         # all tests, headless
@@ -83,7 +86,7 @@ for CI's total, and reads its `/test/report` when the run ends. That means:
 | `test_login.py` | Proof-of-concept login: creating an account, mismatched passwords, logging in and staying logged in after a reload, logging out, wrong passwords and default users refused, being sent back to login after a logout elsewhere (on the next action and on refresh), dev mode, accessibility, the `/login`, `/register`, `/logout` routes, and that a kept-alive connection doesn't carry one request's user over to the next |
 | `test_webapp_api.py` | The Web App API without a browser, for what the UI never sends: the routes it doesn't call (one ticket, the plain log, a discovery time, filtering and paging incidents), permission and rule rejections, the contract's input checks and their messages, and request handling (redirects, 404/405, bad JSON, signing in by header or cookie, a removed user in login mode, the sign-in routes' required fields, the dashboard's routes) |
 | `test_webapp_coverage.py` | The coverage line printed after a run (needs no running stack) |
-| `test_dashboard.py` | Latency timing and the dashboard: the `Server-Timing` header, recording and summarizing timing records, rejecting impossible ones, the dashboard closed without the login, a real click showing up on the dashboard, Refresh, and accessibility |
+| `test_dashboard.py` | Latency timing and the dashboard: the `Server-Timing` header, recording and summarizing timing records, rejecting impossible ones, the dashboard closed without the login, a real click showing up on the dashboard, Refresh, and accessibility. Test mode: only the dashboard can switch it; off closes dev mode, `/dev/users` and (through Caddy) `/system`, but password login still works; a dev-mode user is sent back to sign in; on reopens everything. These tests always switch it back on. Reset database: needs the login and a confirmation, wipes the data even with test mode off, recreates the sample teams when asked (ticked by default on the page), and the page's confirm, Cancel and Escape |
 | `test_signin_and_navigation.py` | Sign-in prompt, choosing a user, hidden service account, sign-in remembered, navigation, Core API status |
 | `test_incidents.py` | Reporting an incident (all fields, chosen ID, required description, cancel), long descriptions with "Show more", the incident list, opening by ID, unknown ID, editing details, unregistered dependency |
 | `test_tickets.py` | Logging a ticket, required details, updating (new version), full log of every version, notifying teams, claiming, audit entries |

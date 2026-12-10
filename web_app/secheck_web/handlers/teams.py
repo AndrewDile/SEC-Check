@@ -126,7 +126,7 @@ def session(ctx: Context, req: Request) -> Dict[str, Any]:
 
 @extension("GET", "/dev/users", auth=False, note="Dev-mode sign-in list (every Core API user)")
 def dev_users(ctx: Context, req: Request) -> Dict[str, Any]:
-    if ctx.settings.auth_mode != "dev":
+    if ctx.settings.auth_mode != "dev" or not ctx.test_mode.on:  # dev mode is off with test mode
         raise WebAppError("NOT_FOUND", "Not available.")
     users = _users_and_teams(ctx)
     return {"Users": [{"User": name, "Teams": teams} for name, teams in users.items()]}

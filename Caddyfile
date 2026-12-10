@@ -10,6 +10,11 @@
 
 :80 {
 	handle_path /system/* {
+		# Test mode (the switch on /dashboard): the web app answers 200 while it's on. While it's
+		# off it answers 403 TESTING_DISABLED, which Caddy sends back instead of reaching the API.
+		forward_auth web_app:8000 {
+			uri /webapp/v1/test-mode/gate
+		}
 		reverse_proxy api:3001
 	}
 	handle_path /tester/* {

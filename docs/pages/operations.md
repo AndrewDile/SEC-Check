@@ -69,6 +69,17 @@ because with binary logging only `SUPER` can create the migrations' triggers. A 
 fails partway stops the Core API from starting, and MySQL can't roll back schema changes, so fix
 the database by hand before restarting.
 
+## Test mode
+
+After a deploy, test mode is on: `/system` and dev mode are open to anyone. When nobody is
+testing, turn it off at `/dashboard/` (the `/logs` login). Turn it back on before other teams run
+their testers, or before running the UI tests against the server. See
+[Web App](services/web-app.md#test-mode).
+
+**Reset database**, at the top right of the same page, wipes the real data even with test mode
+off. There's no backup, so only use it on data you don't need (see
+[Web App](services/web-app.md#resetting-the-database)).
+
 ## Log viewer
 
 `/logs/` runs [Dozzle](https://dozzle.dev): live, searchable logs for every container. It has

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Latency – SEC-Check</title>
+  <title>Dashboard – SEC-Check</title>
   <link rel="icon" type="image/png" href="/app/logo.png">
   <link rel="stylesheet" href="/app/styles.css">
   <link rel="stylesheet" href="dashboard.css">
@@ -11,15 +11,44 @@
 <body>
   <header class="topbar">
     <a class="brand" href="/app/" data-testid="brand">SEC-Check</a>
-    <span class="dash-title">Latency dashboard</span>
+    <span class="dash-title">Dashboard</span>
+    <button type="button" id="reset-db" class="reset-db" data-testid="reset-db"
+            aria-controls="reset-confirm" aria-expanded="false">Reset database</button>
   </header>
   <main id="main" class="main" data-testid="main">
-    <h1>How long users wait</h1>
+    <h1>Dashboard</h1>
+    <section id="reset-confirm" class="panel reset-confirm" data-testid="reset-confirm" hidden
+             aria-labelledby="reset-heading">
+      <h2 id="reset-heading" tabindex="-1">Reset the database?</h2>
+      <p>
+        This permanently deletes the real data: every incident, ticket, team, user account and dependency,
+        and the audit log. Only the default users (alice, bob, carol and dana) come back. It works whether
+        test mode is on or off, and it can't be undone.
+      </p>
+      <label class="checks"><input type="checkbox" id="reset-teams" data-testid="reset-teams" checked>
+        Also recreate the sample teams: LEGAL (carol, dana), CYBER1 (alice, dana) and CYBER2 (bob)</label>
+      <div class="actions">
+        <button type="button" class="danger-solid" data-testid="reset-confirm-yes">Yes, delete everything</button>
+        <button type="button" data-testid="reset-confirm-cancel">Cancel</button>
+      </div>
+    </section>
+    <p id="reset-status" data-testid="reset-status" role="status"></p>
+    <section class="panel" aria-labelledby="test-mode-heading" data-testid="test-mode">
+      <h2 id="test-mode-heading">Test mode</h2>
+      <p class="muted">
+        While test mode is on, anyone can use the Core API at <code>/system</code> (it takes no password, and
+        the other teams' testers need it), and the sign-in page offers dev mode (no password). Turn it off when
+        nobody is testing. It turns back on whenever the web app restarts.
+      </p>
+      <p id="test-mode-status" data-testid="test-mode-status" role="status">Loading…</p>
+      <button type="button" id="test-mode-toggle" data-testid="test-mode-toggle" hidden></button>
+    </section>
+    <h2>How long users wait</h2>
     <p class="muted">
       Each row is one kind of user action in the web app, timed in the browser from the click (or page load)
       until the page has redrawn. The parts show where that time went.
     </p>
-    <h2 id="legend-heading">What each part means</h2>
+    <h3 id="legend-heading">What each part means</h3>
     <dl class="legend">
       <div><dt><span class="swatch part-browser" aria-hidden="true"></span>Browser</dt>
         <dd>Loading the page, running the app's code and redrawing</dd></div>
@@ -35,11 +64,11 @@
       <button type="button" id="refresh" data-testid="dash-refresh">Refresh</button>
     </div>
     <section class="panel" id="overall" data-testid="dash-overall" hidden aria-labelledby="overall-heading">
-      <h2 id="overall-heading">All actions</h2>
+      <h3 id="overall-heading">All actions</h3>
       <div id="overall-body"></div>
     </section>
     <section class="panel" aria-labelledby="actions-heading">
-      <h2 id="actions-heading">By action, slowest first</h2>
+      <h3 id="actions-heading">By action, slowest first</h3>
       <p class="scroll-hint muted">On a narrow screen the table scrolls sideways to show every column.</p>
       <p id="empty" class="muted" data-testid="dash-empty" hidden>
         No timings yet. Use the web app, then press Refresh.

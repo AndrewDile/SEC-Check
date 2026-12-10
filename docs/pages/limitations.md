@@ -5,8 +5,9 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
 ## Security
 
 - **The login is a proof of concept** (gap G-6).
-    - **Dev mode skips it.** Anyone can switch the sign-in page to dev mode and act as any
-      user, on the deployed site too.
+    - **Dev mode skips it while test mode is on.** Anyone can switch the sign-in page to dev
+      mode and act as any user, on the deployed site too, until test mode is turned off on the
+      dashboard.
     - **Nothing ties a request to a login.** In login mode the web app only checks that the
       `X-User` user is authenticated in the Core API, so anyone who knows a logged-in user's name
       can act as them.
@@ -15,7 +16,7 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
       the countdown.
     - No password rules, lockout or rate limit on `AUTH`.
 - **The Core API's pod endpoints take no credentials.**
-    - Anyone who can reach `/system/` can read and change every incident.
+    - While test mode is on, anyone who can reach `/system/` can read and change every incident.
     - `/system/reset` without a test session **wipes the real data**, and anyone can call it.
       (`/test/setup` no longer does: it makes a separate copy for the session.)
     - **`X-User` is taken on trust.** Any caller can name any existing user, so the audit log's
@@ -123,6 +124,20 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
   contact methods aren't measured, nor are the other services.
 - **Small steps add up.** With no fixed budgets, rows examined can grow by under 10% a PR unnoticed.
 - **A PR runs its own benchmark.** It warns when the benchmark changed; review is the guard.
+
+## Test mode
+
+- **It's on after every restart.** The switch is kept in memory, so a deploy, crash or reboot
+  reopens `/system` and dev mode until someone turns it off again.
+- **One password guards it**: the `/logs` login. Anyone with it can reopen everything.
+- **Off only closes the doors from outside.** The worker, notifier and web app reach the Core
+  API inside Docker, and anyone on the server itself can still reach every container.
+- **It also stops the service user.** `core-gateway` signs in like dev mode, so it's refused too.
+- **`/system` depends on the web app.** Caddy asks the web app before each `/system` request,
+  so while the web app is down or restarting, `/system` answers 502.
+- **Other teams can't test while it's off.** Their testers get 403 `TESTING_DISABLED`.
+- **The dashboard can wipe the real data.** **Reset database** works whether test mode is on or
+  off, guarded only by the `/logs` login and a confirmation, and there's no backup to undo it.
 
 ## Latency dashboard
 

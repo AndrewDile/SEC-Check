@@ -82,6 +82,8 @@ session cookie is shared.
 | `POST /teams/{Team_Name}/members` | yes | Add a user: `{"User"}`. `TEAM_DNE`, `USER_DNE`, or `INVALID_DATA` if already a member |
 | `DELETE /teams/{Team_Name}/members/{User}` | yes | Remove a user from a team |
 | `GET /incidents/{id}/log/entries` | yes | Every ticket version, with its details |
+| `GET /test-mode` | no | `{"Test_Mode": true or false}`: whether test mode is on (see [Test mode](#test-mode)) |
+| `GET /test-mode/gate` | no | Caddy asks before each `/system` request: 200 while test mode is on, 403 `TESTING_DISABLED` while it's off |
 | `POST /timings` | no | One user action's timing from `app.js` (see [Latency dashboard](#latency-dashboard)). 202 |
 
 **Outside `/webapp/v1`:** `/` redirects to `/app/`; `/app/*` serves the UI; `/openapi.json`
@@ -90,8 +92,10 @@ service's code coverage, with `Authorization: Bearer $INBOUND_TOKEN`. `line_cove
 them in front of the server (`__main__.py`), so they run none of the web app's own lines, and it
 doesn't count the Docker health check's `/webapp/v1/health`. Caddy answers 404 for both paths, so
 only the Core API reaches them. `/dashboard/` serves the latency dashboard and `/dashboard/summary`
-its data, only with the `X-Dashboard-User` header that Caddy adds after the `/logs` login (404
-otherwise).
+its data, and `GET`/`PUT /dashboard/test-mode` reads and changes [test mode](#test-mode)
+(`{"Test_Mode": true or false}`). `POST /dashboard/reset` with `{"Confirm": "RESET"}` (and optionally
+`"Sample_Teams": true`) wipes the real data (see [Resetting the database](#resetting-the-database)). All only with the `X-Dashboard-User` header that Caddy adds
+after the `/logs` login (404 otherwise).
 
 **Errors:**
 
@@ -106,6 +110,7 @@ otherwise).
     | `NOT_FOUND` | 404 |
     | `METHOD_NOT_ALLOWED` | 405 |
     | `RATE_LIMITED` | 429 (`POST /timings` only) |
+    | `TESTING_DISABLED` | 403 (`/test-mode/gate`, which Caddy passes on for `/system`, while test mode is off) |
     | `NOT_IMPLEMENTED` | 501 |
     | `UPSTREAM_UNAVAILABLE` | 502 |
     | `TIMEOUT` | 504 |
@@ -150,6 +155,42 @@ the time went to. Only the web app is involved: the Core API isn't changed.
 The dashboard is behind Caddy's `/logs` login. Without Caddy's `X-Dashboard-User` header, e.g. on
 the web app's own port, `/dashboard` answers 404. The records reset whenever the web app restarts.
 
+## Test mode
+
+A switch at the top of `/dashboard` keeps the deployment open for testing. It's **on** when the
+web app starts, and stays as set until the next restart (it's kept in memory).
+
+| | On (default) | Off |
+|---|---|---|
+| `/system` (the Core API, which takes no credentials) | Open: Caddy lets it through | Closed: Caddy answers 403 `TESTING_DISABLED` |
+| Dev mode (any user, no password) | Offered on the sign-in page | Gone from the sign-in page, and refused if sent anyway: `/dev/users` answers 404, and a request without `X-Sign-In: password` gets 401 |
+| Password login | Works | Works |
+
+Turn it on to let other teams' testers in, or to run the UI tests (they use dev mode and
+`/system`, and stop with a message if it's off). Someone signed in with dev mode when it goes off
+is sent back to the sign-in page on their next action.
+
+How it works (`test_mode.py`): Caddy's `forward_auth` asks `GET /webapp/v1/test-mode/gate` before
+passing on each `/system` request, so the switch takes effect at once with no restart. The
+dashboard changes it with `PUT /dashboard/test-mode`, and the web app logs who did.
+
+## Resetting the database
+
+**Reset database**, at the top right of `/dashboard`, wipes the real data: every incident,
+ticket, team, user account and dependency, and the audit log. Only the default users come back,
+and the ingestion worker is told to forget every dependency. It asks for confirmation on the page
+first (Escape or **Cancel** backs out), and the request itself must carry `{"Confirm": "RESET"}`.
+
+The Core API's reset leaves no teams. **Also recreate the sample teams**, ticked by default,
+then has the web app create the UI tests' teams with their usual members: LEGAL (carol, dana),
+CYBER1 (alice, dana) and CYBER2 (bob), plus the hidden `core-gateway` in each (`SAMPLE_TEAMS` in
+`dashboard.py`, the same as `TEAM_FIXTURE` in `ui_tests/ui_base.py`). In the API it's
+`"Sample_Teams": true`; left out, no teams are created. If one fails partway, the error says the
+data was still reset and lists the steps that worked (`Completed_Steps`).
+
+The web app calls the Core API's `/reset` inside Docker, not through `/system`, so it works with
+[test mode](#test-mode) off too. It logs who reset the data.
+
 ## Sign-in
 
 The sign-in page has two modes, chosen with the **Sign-in mode** list. The browser remembers
@@ -171,7 +212,7 @@ the choice.
   counts as logged in. The `settings.json` users come first, then everyone else (such as
   accounts made on the login page). Service accounts (`core-gateway`, `ingestion-worker`,
   `notification-service`) are hidden.
-  It's offered everywhere, including the deployed site.
+  It's offered only while [test mode](#test-mode) is on, including on the deployed site.
 
 ## Settings
 

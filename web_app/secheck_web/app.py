@@ -22,6 +22,7 @@ from .dashboard import DASHBOARD, Dashboard
 from .errors import WebAppError, invalid
 from .handlers import EXTENSIONS, OPERATIONS, Context, Request, User
 from .membership import Memberships
+from .test_mode import DEV_MODE_OFF
 from .timing import CORE_TIME, CoreTime, server_timing
 from .validation import Spec, coerce_query
 from .web import Response, Router, json_response, parse_cookies, redirect, static_file
@@ -47,7 +48,8 @@ class WebApp:
         self.ctx = context or Context(settings=settings, core=self.core)
         if self.ctx.memberships is None:
             self.ctx.memberships = Memberships(self.ctx.core)
-        self.dashboard = Dashboard(self.ctx.timings)  # browser timing records, at /dashboard
+        # Browser timing records, test mode and the database reset, at /dashboard
+        self.dashboard = Dashboard(self.ctx.timings, self.ctx.test_mode, self.ctx.core)
         self.router = Router()
         self.missing_handlers: List[str] = []
         self.unused_handlers: List[str] = []
@@ -83,7 +85,7 @@ class WebApp:
         CURRENT_USER.set("")
         path = urlsplit(target).path
         if path.startswith(DASHBOARD):
-            return self.dashboard.handle(method, path, headers)
+            return self.dashboard.handle(method, path, headers, body)
         if not path.startswith(self.base + "/"):
             return self._handle(method, target, headers, body)
         core = CoreTime()
@@ -142,7 +144,8 @@ class WebApp:
     def _authenticate(self, headers: Any) -> User:
         """The X-User header or secheck_session cookie names the user (gap G-6). In login mode
         (X-Sign-In: password) they must still be authenticated in the Core API; in dev mode any
-        Core API user is accepted (or a settings.json user while the Core API is down)."""
+        Core API user is accepted (or a settings.json user while the Core API is down), but only
+        while test mode is on (test_mode.py)."""
         name = (headers.get("X-User") if headers else None) or parse_cookies(
             headers.get("Cookie") if headers else None
         ).get(SESSION_COOKIE)
@@ -150,6 +153,8 @@ class WebApp:
             raise WebAppError("UNAUTHORIZED", "Sign in to continue.")
         if (headers.get(SIGN_IN_HEADER) or "").lower() == "password":
             return self._logged_in(name)
+        if not self.ctx.test_mode.on:
+            raise WebAppError("UNAUTHORIZED", DEV_MODE_OFF)
         try:
             teams = list(self.ctx.core.user_get(None, name).get("Teams") or [])
         except WebAppError as exc:

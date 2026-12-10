@@ -74,5 +74,98 @@ async function load() {
   }
 }
 
+// ------------------------------------------------------------------ test mode (secheck_web/test_mode.py)
+function showTestMode(t) {
+  const by = t.Changed_By ? `Turned ${t.Test_Mode ? "on" : "off"} by ${t.Changed_By}, ${when(t.Changed_At)}.`
+                          : `On since the web app started, ${when(t.Changed_At)}.`;
+  $("#test-mode-status").textContent = t.Test_Mode
+    ? `Test mode is on: /system is open and dev mode is offered. ${by}`
+    : `Test mode is off: /system is closed and only password login works. ${by}`;
+  const button = $("#test-mode-toggle");
+  button.textContent = t.Test_Mode ? "Turn test mode off" : "Turn test mode on";
+  button.dataset.next = String(!t.Test_Mode);
+  button.hidden = false;
+}
+
+let switching = false;
+
+async function testMode(method, body) {
+  const res = await fetch("test-mode", {
+    method, cache: "no-store",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  showTestMode(await res.json());
+}
+
+/** Not `disabled` while switching, so keyboard focus stays on the button. */
+async function toggleTestMode() {
+  if (switching) return;
+  switching = true;
+  const button = $("#test-mode-toggle");
+  button.setAttribute("aria-disabled", "true");
+  try {
+    await testMode("PUT", { Test_Mode: button.dataset.next === "true" });
+  } catch (e) {
+    $("#test-mode-status").textContent = `Couldn't change test mode (${e.message}).`;
+  } finally {
+    switching = false;
+    button.removeAttribute("aria-disabled");
+  }
+}
+
+$("#test-mode-toggle").addEventListener("click", toggleTestMode);
+
+// ------------------------------------------------------------------ reset database (dashboard.py)
+const resetButton = $("#reset-db");
+const confirmBox = $("#reset-confirm");
+let resetting = false;
+
+/** Show or hide the confirmation. Focus goes to its heading, so screen readers read the warning,
+ *  and back to the top-bar button when it closes. */
+function showResetConfirm(open) {
+  confirmBox.hidden = !open;
+  resetButton.setAttribute("aria-expanded", String(open));
+  if (open) {
+    $("#reset-status").textContent = "";
+    $("#reset-heading").focus();
+  } else {
+    resetButton.focus();
+  }
+}
+
+async function resetDatabase() {
+  if (resetting) return;
+  resetting = true;
+  const yes = $('[data-testid="reset-confirm-yes"]');
+  yes.setAttribute("aria-disabled", "true");
+  let message;
+  try {
+    const res = await fetch("reset", {
+      method: "POST", cache: "no-store",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ Confirm: "RESET", Sample_Teams: $("#reset-teams").checked }),
+    });
+    const out = await res.json().catch(() => ({}));
+    const teams = out.Sample_Teams && out.Sample_Teams.length ? ` Sample teams recreated: ${out.Sample_Teams.join(", ")}.` : "";
+    message = res.ok ? `Database reset by ${out.Reset_By}, ${when(out.Reset_At)}.${teams}`
+                     : `${out.Completed_Steps ? "" : "The database wasn't reset: "}${out.Message || `HTTP ${res.status}`}`;
+  } catch (e) {
+    message = `The database wasn't reset (${e.message}).`;
+  } finally {
+    resetting = false;
+    yes.removeAttribute("aria-disabled");
+  }
+  showResetConfirm(false);
+  $("#reset-status").textContent = message;
+}
+
+resetButton.addEventListener("click", () => showResetConfirm(confirmBox.hidden));
+$('[data-testid="reset-confirm-cancel"]').addEventListener("click", () => showResetConfirm(false));
+$('[data-testid="reset-confirm-yes"]').addEventListener("click", resetDatabase);
+confirmBox.addEventListener("keydown", e => { if (e.key === "Escape") showResetConfirm(false); });
+testMode("GET").catch(e => { $("#test-mode-status").textContent = `Couldn't read test mode (${e.message}).`; });
+
 $("#refresh").addEventListener("click", load);
 load();
