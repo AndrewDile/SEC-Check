@@ -18,6 +18,7 @@ from ..config import Settings
 from ..core_client import CoreClient
 from ..errors import WebAppError, invalid
 from ..membership import Memberships
+from ..test_mode import TestMode
 from ..timing import TimingStore
 from ..validation import utc_now
 
@@ -77,6 +78,7 @@ class Context:
     new_incident_id: Callable[[], str] = random_incident_id
     memberships: Optional[Memberships] = None  # set by WebApp (membership.py)
     timings: TimingStore = field(default_factory=TimingStore)  # set by WebApp (timing.py)
+    test_mode: TestMode = field(default_factory=TestMode)  # the dashboard's switch (test_mode.py)
 
     def teams(self) -> List[str]:
         """Every team that exists: the Core API (/teams LIST) is the source of truth."""
@@ -116,4 +118,4 @@ def require_can_decide(ctx: Context, user: User) -> None:
 
 
 # Import modules so their handlers register themselves.
-from . import dependencies, incidents, signin, teams, tickets, timings  # noqa: E402,F401
+from . import dependencies, incidents, signin, teams, testing, tickets, timings  # noqa: E402,F401

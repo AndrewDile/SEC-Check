@@ -12,7 +12,7 @@
 const BASE = "/webapp/v1";
 // mode: "password" (logged in through the login page; the Core API says whether the user is still
 // authenticated) or "dev" (pick a user, no password; everyone counts as logged in).
-const state = { user: null, session: null, teams: [], users: [], enums: {}, logOpenFor: null, pendingNotice: null, firstRender: true,
+const state = { user: null, testMode: true, session: null, teams: [], users: [], enums: {}, logOpenFor: null, pendingNotice: null, firstRender: true,
                 mode: "password" };
 const $ = (sel, root = document) => root.querySelector(sel);
 const $main = $("#main");
@@ -188,8 +188,8 @@ async function api(method, path, body) {
   }
   const data = await res.json().catch(() => ({ Error: "UPSTREAM_UNAVAILABLE", Message: `Unexpected response (HTTP ${res.status}).` }));
   requestEnded(call, res);
-  if (res.status === 401 && state.user && state.mode === "password" && path !== "/logout") {
-    // Logged out or timed out in the Core API: back to the login page
+  if (res.status === 401 && state.user && path !== "/logout") {
+    // Logged out or timed out in the Core API, or dev mode switched off: back to the sign-in page
     state.user = null;
     state.session = null;
     store("secheck_user", undefined);
@@ -258,7 +258,8 @@ async function init() {
   } catch (e) {
     state.enums = { Materiality: ["MATERIAL", "IMMATERIAL", "UNDECIDED"], Severity: ["HIGH", "MEDIUM", "LOW", "UNDECIDED", "RESOLVED"], Urgency: ["URGENT", "NOT_URGENT", "UNDECIDED", "RESOLVED"], Claim: ["CLAIMED", "UNCLAIMED"] };
   }
-  state.mode = recall("secheck_mode") === "dev" ? "dev" : "password";
+  await loadTestMode();
+  state.mode = recall("secheck_mode") === "dev" && state.testMode ? "dev" : "password";
   const select = $("#user-select");
   await loadUsers();
   select.addEventListener("change", async () => { await signIn(select.value); updateHeader(); route(); });
@@ -275,6 +276,17 @@ async function init() {
   let resizeTimer;
   window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => clampText(document), 150); });
   route();
+}
+
+/** Test mode (switched on /dashboard): while it's off there's no dev mode, only password login. */
+async function loadTestMode() {
+  try { state.testMode = (await api("GET", "/test-mode")).Test_Mode !== false; } catch (_) { state.testMode = true; }
+  if (!state.testMode && state.mode === "dev") {
+    state.mode = "password";
+    store("secheck_mode", "password");
+    document.cookie = "secheck_session=; path=/; max-age=0";
+    updateHeader();
+  }
 }
 
 /** Fill the sign-in picker; each user is shown with their current teams. */
@@ -401,17 +413,22 @@ function route() {
   return viewIncidents();
 }
 
-function viewSignIn() {
-  $main.innerHTML = `<div class="auth" data-testid="signin-prompt"><h1>Sign in</h1>
+async function viewSignIn() {
+  await loadTestMode(); // it may have been switched since the page loaded
+  // Dev mode is only offered in test mode
+  const modes = state.testMode ? `
     <label class="auth-mode">Sign-in mode
       <select id="auth-mode" data-testid="auth-mode">
         <option value="password">Log in with a password</option>
         <option value="dev">Dev mode: pick a user, no password</option>
-      </select></label>
+      </select></label>` : "";
+  $main.innerHTML = `<div class="auth" data-testid="signin-prompt"><h1>Sign in</h1>${modes}
     <div id="signin-forms"></div></div>`;
   const select = $("#auth-mode");
-  select.value = state.mode;
-  select.addEventListener("change", () => setMode(select.value));
+  if (select) {
+    select.value = state.mode;
+    select.addEventListener("change", () => setMode(select.value));
+  }
   renderSignInForms();
   settle("Sign in");
 }

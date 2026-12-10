@@ -90,6 +90,10 @@ def make_server(app: Any, host: str, port: int, name: str = "server") -> Threadi
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        # Headers and body go out as two writes. With Nagle's algorithm on, the body waits for the
+        # client's delayed ACK of the headers, adding ~40 ms to every response on a kept-alive
+        # connection (Caddy keeps them alive, and so do browsers).
+        disable_nagle_algorithm = True
         server_version = "SEC-Check"
         sys_version = ""
 
