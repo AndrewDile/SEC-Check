@@ -17,10 +17,10 @@ Everything is behind Caddy on port 80:
 | URL | What |
 |---|---|
 | `http://localhost/` | Web app (redirects to `/app/`) |
-| `http://localhost/system/` | Core API, e.g. `/system/health`. "System" is the cross-team testing name for it |
+| `http://localhost/system/` | Core API, e.g. `/system/health`. "System" is the cross-team testing name for it. Closed while test mode is off (see the dashboard) |
 | `http://localhost/tester/` | Tester, e.g. `POST /tester/test/setup` |
 | `http://localhost/logs/` | Log viewer. Needs `LOGS_USER` and `LOGS_PASSWORD_HASH` in `.env` |
-| `http://localhost/dashboard/` | Latency dashboard: how long users wait, and where the time goes. Same login as `/logs/` |
+| `http://localhost/dashboard/` | Dashboard: the test mode switch, and how long users wait and where the time goes. Same login as `/logs/` |
 | `http://localhost/docs/` | These docs |
 
 The database also listens on `127.0.0.1:3306`, for local tools only.
