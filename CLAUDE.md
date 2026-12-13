@@ -13,3 +13,12 @@ Project guidance for all coding agents is in [AGENTS.md](AGENTS.md):
   - format each edited file
   - run `./lint.sh` before finishing when code changed
 - Claude Code asks before running `./test.sh`, `./bench.sh`, `./deploy.sh`, `git push` and `docker compose down`.
+
+## Pull requests
+
+Every PR an agent opens needs an **Evidence** section in its description that shows the change
+works, not only that it passes lint. Include what you actually ran and its real output (a log,
+the command and its result), and list what you could not verify. Don't claim a result you didn't
+see. Unit tests alone aren't enough for a change that touches Docker, Caddy, the database or
+another service: run it against the real thing, in a throwaway stack, never the dev stack or
+production.
