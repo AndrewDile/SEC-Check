@@ -99,6 +99,11 @@ function toEntry(r: RowDataPacket): AuditEntry {
 export class MySqlDb implements Database {
   constructor(private pool: Pool) {}
 
+  // For /health: throws if MySQL can't be reached
+  async ping() {
+    await this.pool.query('SELECT 1');
+  }
+
   static fromEnv() {
     return new MySqlDb(
       mysql.createPool({

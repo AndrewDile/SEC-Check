@@ -79,10 +79,10 @@ paths:
       tags: [Health]
       operationId: health
       summary: Liveness
-      description: Always answers while the process runs. Doesn't check the database.
+      description: Answers 200 when the database answers too.
       responses:
         '200':
-          description: Running
+          description: Running, and the database answers
           content:
             application/json:
               schema:
@@ -90,6 +90,7 @@ paths:
                 required: [status]
                 properties:
                   status: { const: ok }
+        '503': { $ref: '#/components/responses/DatabaseDown' }
 
   # --------------------------------------------------------------------------- incidents
   /incidents:
@@ -936,6 +937,12 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
           example: { Error: INTERNAL_ERROR, Message: Unexpected error. }
+    DatabaseDown:
+      description: The database can't be reached. Any route but /test/* can answer this.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { Error: TIMEOUT, Message: The database is unavailable; try again shortly. }
 
   schemas:
     # ------------------------------------------------------------------ shared

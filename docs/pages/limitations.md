@@ -179,7 +179,6 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
 ## Operations
 
 - **The health checks don't look far.**
-    - The Core API's `/health` doesn't check the database.
     - The worker has no health endpoint; its Docker health check only connects to its port.
     - The Core API, Caddy, tester, log viewer and docs have no Docker health checks.
 - **Limited observability.**

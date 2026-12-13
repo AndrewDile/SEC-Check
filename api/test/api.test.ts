@@ -62,6 +62,11 @@ describe.skipIf(!API)('Core API pod contract', () => {
     await createTeams();
   });
 
+  it('answers /health once the database answers', async () => {
+    const res = await fetch(`${API}/health`);
+    expect({ status: res.status, body: await res.json() }).toEqual({ status: 200, body: { status: 'ok' } });
+  });
+
   describe('/reset', () => {
     it('rejects an unknown method', async () => {
       expectError(await post('/reset', { method: 'PUPPY' }), 'INVALID_DATA');

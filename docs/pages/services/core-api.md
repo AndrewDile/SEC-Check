@@ -219,7 +219,9 @@ data; this is on the list for the pod (see [Known limitations](../limitations.md
 
 ### `GET /health`
 
-Always `{"status": "ok"}`. It doesn't check the database.
+`{"status": "ok"}` once `SELECT 1` answers. When the database can't be reached, it and every
+other route but `/test/*` answer 503 `{"Error": "TIMEOUT", "Message": "The database is
+unavailable; try again shortly."}`.
 
 ## Cross-team testing endpoints
 
