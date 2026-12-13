@@ -144,23 +144,28 @@ export async function snapshotServices(): Promise<Marks> {
 type Measured = { name: string; covered: number; total: number };
 export type Part = Measured | { name: string; missing: string };
 
-// /test/report's code coverage (lines of every service measured, summed) and component coverage (services reached)
+// /test/report's code coverage (the Core API's lines; the other services' only in basis) and component coverage
+// (services reached). The Core API is parts[0]: it serves the project API, which the others sit behind
 export function coverageReport(parts: Part[], overlapped: string[]) {
   const measured = parts.filter((p): p is Measured => 'covered' in p);
   const missing = parts.flatMap((p) => ('missing' in p ? [`${p.name} (${p.missing})`] : []));
   const names = (ps: Measured[]) => ps.map((p) => p.name).join(', ');
+  const lines = (ps: Measured[]) => ps.map((p) => `${p.name} ${p.covered}/${p.total}`).join(', ');
   const reached = measured.filter((p) => p.covered > 0);
   const unreached = measured.filter((p) => p.covered === 0);
   const notMeasured = missing.length ? ` Not measured: ${missing.join(', ')}.` : '';
+  const core = 'covered' in parts[0] ? parts[0] : undefined;
+  const others = measured.filter((p) => p !== core);
   const any = measured.length > 0;
   return {
     code: {
-      covered: any ? measured.reduce((n, p) => n + p.covered, 0) : null,
-      total: any ? measured.reduce((n, p) => n + p.total, 0) : null,
+      covered: core ? core.covered : null,
+      total: core ? core.total : null,
       basis:
-        `Lines inside functions that ran between /test/setup and /test/report: ${
-          measured.map((p) => `${p.name} ${p.covered}/${p.total}`).join(', ') || 'none measured'
-        }.${notMeasured}` +
+        'Lines inside functions that ran between /test/setup and /test/report, counting only the Core API, ' +
+        `the service behind the project API: ${core ? lines([core]) : 'not measured'}.` +
+        (others.length ? ` Also measured, not counted: ${lines(others)}.` : '') +
+        notMeasured +
         (overlapped.length ? ` Sessions running at the same time also count: ${overlapped.join(', ')}.` : ''),
     },
     component: {

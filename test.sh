@@ -88,11 +88,19 @@ fi
 
 # Close the coverage window: print the run's total and the unit tests', and add them to the CI job summary
 python3 - "$SYSTEM" "$COV" <<'EOF'
-import json, os, sys, urllib.request
+import json, os, re, sys, urllib.request
 
 coverage = json.load(urllib.request.urlopen(sys.argv[1] + "/test/report?session_id=ci-total"))["coverage"]
+# code counts only the Core API; basis lists every service measured, so sum them for the run's total
+names = "Core API|web app|ingestion worker|notification service"
+found = [(int(c), int(t)) for c, t in re.findall(r"\b(?:%s) (\d+)/(\d+)" % names, coverage["code"]["basis"])]
+coverage["services"] = {
+    "covered": sum(c for c, _ in found) if found else None,
+    "total": sum(t for _, t in found) if found else None,
+    "basis": "Lines of every service measured, summed from code's basis",
+}
 rows = []
-for key in ("component", "code"):
+for key in ("component", "code", "services"):
     m = coverage[key]
     shown = "null" if m["covered"] is None else "%d/%d" % (m["covered"], m["total"])
     print("Total coverage %-11s %s   %s" % (key + ":", shown, m["basis"]))

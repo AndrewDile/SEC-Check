@@ -62,15 +62,17 @@ The steps:
 
 Only lines that requests run count, in all four services: not health checks, the worker's polling,
 or answering `/coverage` (see [Core API](services/core-api.md#cross-team-testing-endpoints)).
-There are two measures, and CI shows both in the job summary:
+There are three measures, and CI shows them in the job summary:
 
 - **The cross-team suite's report:** what its one session reached. It calls only `/system`, and
-  the notifier hears only of incidents the worker reports, so the web app, worker and notifier
-  show as not reached.
+  the notifier hears only of incidents the worker reports, so the worker and notifier show as not
+  reached. Its `coverage.code` counts only the Core API, which serves the project API; `basis`
+  lists the other services' lines without counting them.
 - **The run's total:** a test session called `ci-total` that no request joins, open from step 1
   to the end, so it counts every suite that calls the stack: the API tests, the cross-team suite,
   the end-to-end tests and the UI tests. The worker and notifier start after it opens; they count
-  from when they started.
+  from when they started. `./test.sh` prints its `code` (the Core API) and `services`, every
+  service's lines summed from `basis`.
 - **Unit test coverage:** the worker's and notifier's unit tests import their code and run outside
   the stack, so coverage.py measures them separately (statements), shown apart from the run's
   total since it counts lines differently. The Core API's tests reach it mostly over HTTP, so the

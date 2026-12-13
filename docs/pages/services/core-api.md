@@ -235,7 +235,10 @@ own copy of the data (a scope), so sessions run in parallel and never touch the 
 - **Requests in the session** send `X-Session-ID: <session_id>`.
 - **`GET /test/report?session_id=...`:** ends the session and returns its report:
     - `coverage.code`: `covered` and `total` lines inside functions that ran between setup and
-      report, summed over every service measured. The Core API's come from V8's precise coverage
+      report, counting only the Core API: it serves the project API, and a session reaches the
+      others only behind it (the web app through the test-mode gate, the worker and notifier not
+      at all). `basis` still gives every service's lines, under "Also measured, not counted";
+      `./test.sh` sums them for the run's total. The Core API's come from V8's precise coverage
       of its compiled build (`dist/`), leaving out its own measuring (`coverage.js`, and
       `testing.js`: `/test/*` and session expiry). The web app's, worker's and notifier's come from their
       `line_coverage.py`, through `POST /coverage/snapshot` at setup and `GET /coverage` at
