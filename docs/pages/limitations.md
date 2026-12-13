@@ -22,8 +22,7 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
     - **`X-User` is taken on trust.** Any caller can name any existing user, so the audit log's
       `actor` is only as reliable as the caller.
 - **No authorization for decisions in the Core API.** Anyone can mark an incident material or
-  reverse it (with a note). Only the web app checks `decision_teams`.
-- **Test session limits are per IP.** `/test/setup` is capped at `MAX_TEST_SESSIONS` active
+  reverse it (with a note). Only the web app checks `decision_teams`.- **Test session limits are per IP.** `/test/setup` is capped at `MAX_TEST_SESSIONS` active
   sessions and `SETUPS_PER_MINUTE` per client IP, which slows abuse but doesn't stop someone
   from filling the active sessions.
 - **HTTPS ends at Cloudflare.** Cloudflare decrypts every request before forwarding it through
@@ -56,6 +55,10 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
   entries, but `verifyAuditChain()` has no endpoint, and entries not tied to an incident (teams,
   users, dependencies, `LIST` calls) can't be read through the API.
 - **`/reset` erases the audit history** of the data it wipes.
+- **The append-only triggers trust the database account.** The Core API uses one MySQL account,
+  which can add itself to `purge_tokens` or drop the triggers, so anyone with its password can
+  change the history. Enforcing it would need a separate account that can't delete or alter those
+  tables, with purges done by one that can.
 - **Only one company.** Every dependency belongs to `company_id: "default"`.
 - **The web app's teams and users come from its settings.** The Core API stores teams, users and
   members, but the web app on `main` still reads its own `settings.json`, so a user added only in

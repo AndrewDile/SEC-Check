@@ -268,14 +268,12 @@ export class MySqlDb implements Database {
     await c.query('INSERT INTO audit_head (scope_id, seq, hash) VALUES (?, 0, ?)', [scope, GENESIS]);
   }
 
-  // Deletes a scope's rows; the append-only triggers allow it only while @seccheck_purge is set
+  // Deletes a scope's rows; the append-only triggers allow it only from a connection in purge_tokens.
+  // Called inside a transaction, so a failed purge rolls its token back too.
   private async purge(c: PoolConnection, scope: number) {
-    await c.query('SET @seccheck_purge = 1');
-    try {
-      for (const table of SCOPED_TABLES) await c.query(`DELETE FROM ${table} WHERE scope_id = ?`, [scope]);
-    } finally {
-      await c.query('SET @seccheck_purge = NULL');
-    }
+    await c.query('INSERT INTO purge_tokens VALUES (CONNECTION_ID())');
+    for (const table of SCOPED_TABLES) await c.query(`DELETE FROM ${table} WHERE scope_id = ?`, [scope]);
+    await c.query('DELETE FROM purge_tokens WHERE connection_id = CONNECTION_ID()');
   }
 
   // /incidents
