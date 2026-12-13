@@ -19,7 +19,7 @@ set -a; . ./.env.example; set +a
 export LOGS_USER=ci LOGS_PASSWORD=ci-logs-password
 export LOGS_PASSWORD_HASH='$2a$14$A6Tt7rwOdErFUJcltuxx5.PyrkAeMm67OR0v4XFyv8tJM9QrDthMO'
 DC="docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.e2e.yml"
-E2E_SERVICES="ingestion-worker notification-service feed-mock mailpit"
+E2E_SERVICES="ingestion-worker notification-service feed-mock mailpit monitor"
 
 if [ -n "$($DC ps -aq)" ]; then
   echo "A sec-check-test stack already exists: another ./test.sh is running, or one was killed." >&2
@@ -52,6 +52,7 @@ curl -sf -X POST "$SYSTEM/test/setup" -H 'content-type: application/json' \
   -d '{"session_id": "ci-total"}' >/dev/null
 
 (cd tester && python3 -m unittest discover -s tests)
+(cd monitor && python3 -m unittest discover -s tests)
 uv run python -m unittest discover -s ingestion_worker/tests -t .
 uv run python -m unittest discover -s notification_service/tests -t .
 (cd api && API_URL=$SYSTEM DB_HOST=127.0.0.1 DB_PORT=$DB_HOST_PORT npm test)
@@ -74,6 +75,10 @@ python3 tester/run_tests.py http://caddy/system --tester "http://localhost:$HTTP
 E2E_SYSTEM_URL=$SYSTEM E2E_MAILPIT_URL=http://localhost:$MAILPIT_PORT \
   uv run python -m unittest ingestion_worker.tests.test_e2e -v
 
+# The monitor, in dry run, through Caddy's login
+E2E_MONITOR_URL=http://localhost:$HTTP_PORT/monitor \
+  python3 -m unittest monitor.tests.test_e2e -v
+
 # Close the coverage window: print the run's total, and add it to the CI job summary
 python3 - "$SYSTEM" <<'EOF'
 import json, os, sys, urllib.request
@@ -90,3 +95,14 @@ if os.environ.get("GITHUB_STEP_SUMMARY"):
         head = "## Coverage of the whole run\n\n| Coverage | Covered | Basis |\n|---|---|---|\n"
         f.write(head + "\n".join(rows) + "\n")
 EOF
+
+# Last, because it breaks the site: with the web app stopped Caddy has nothing to proxy to, and
+# should answer with the monitor's maintenance page, not a bare 502. The monitor keeps answering.
+$DC stop web_app >/dev/null
+code=$(curl -s -o /tmp/sec-check-503.txt -w '%{http_code}' "http://localhost:$HTTP_PORT/")
+if [ "$code" != 503 ] || ! grep -q "SEC-Check is stopped" /tmp/sec-check-503.txt; then
+  echo "Expected Caddy's 503 maintenance page with the web app stopped, got $code" >&2
+  exit 1
+fi
+curl -sf -u e2e:e2e-password "http://localhost:$HTTP_PORT/monitor/healthz" >/dev/null
+echo "Monitor e2e: maintenance page 503 with the web app stopped"

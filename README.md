@@ -8,6 +8,7 @@ web_app/                Web app (Python, standard library only)
 ingestion_worker/       Polls CISA KEV and SEC EDGAR for incidents (Python)
 notification_service/   Notifies teams of new incidents (Python)
 tester/                 Cross-team tester (Python)
+monitor/                Memory and disk watchdog; stops the stack near the limits (Python, standard library only)
 db/migrations/          MySQL schema, applied when the database volume is created
 architecture/           System model, and the checks that verify the repo against it
 docs/                   Developer docs (MkDocs), served at /docs/
@@ -60,7 +61,7 @@ Python services use [ruff](https://docs.astral.sh/ruff/) (needs [uv](https://doc
 
 ## Tests
 
-`./test.sh` starts a throwaway stack (without the ingestion worker and notifier), then runs the tester, worker and notifier unit tests,
+`./test.sh` starts a throwaway stack (without the ingestion worker and notifier), then runs the tester, monitor, worker and notifier unit tests,
 the API and database tests (`api/test/`), the web app's browser tests (`ui_tests/`), and the cross-team suite, then the worker and notifier end-to-end tests against mock feeds. The stack
 is its own compose project with a fresh database and `.env.example`'s settings, and it's removed after every run, so your dev stack and its
 data aren't touched. CI runs it after lint and format pass, and deploys `main` only if it passes.

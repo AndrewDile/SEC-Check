@@ -34,6 +34,22 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
   numbers can skew the latency dashboard. The web app only rejects impossible ones, and its cap of
   600 records a minute is shared, so a flood also stops real records being kept.
 
+## Monitoring
+
+- **The monitor has root on the host.** It needs the Docker socket read-write to stop containers,
+  and anyone who controls it controls every container. Its only route in is `/monitor/` behind
+  basic auth, and that route is read-only.
+- **One level, no warning.** It acts at 95% memory or disk and never warns earlier. Per-container
+  memory is reported but never triggers a stop.
+- **The dump is best effort.** It's skipped on a nearly full disk, is on the same disk as the data,
+  and old dumps are never pruned.
+- **No automatic restart.** After a shutdown an operator has to run `docker compose up -d`.
+- **It can't see a shared disk.** It reads the filesystem under `/var/lib/docker` only, so a full
+  `/` on a separate volume goes unnoticed.
+- **The dev stack too.** `docker compose up` starts the monitor on a developer's machine, where it
+  can stop that machine's stack if the laptop's disk is 95% full. Set `MONITOR_DRY_RUN=true` to
+  avoid that.
+
 ## Data and the audit trail
 
 - **The audit chain isn't verified through any API.** `/logs` returns an incident's audit

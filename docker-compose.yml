@@ -15,7 +15,7 @@ services:
       - tester
       - logs
       - docs
-    networks: [web, tester, logs, docs, tunnel]
+    networks: [web, tester, logs, docs, monitoring, tunnel]
     restart: unless-stopped
 
   tunnel:   # Cloudflare Tunnel: HTTPS at sec-check.andrew-dile.net, forwarded to caddy:80
@@ -37,6 +37,24 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [logs]
+    restart: unless-stopped
+
+  monitor:   # memory and disk watchdog: at 95% it dumps the DB if there's room and stops the stack, not Caddy
+    build: ./monitor
+    environment:
+      MONITOR_HOST_PROC: /host/proc
+      MONITOR_DISK_PATH: /host/docker
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # read-write: it has to stop containers
+      - /proc:/host/proc:ro   # the host's memory, not the container's
+      - /var/lib/docker:/host/docker:ro   # for the disk's usage; Docker's own filesystem
+      - monitor-data:/data   # database dumps
+    user: root   # the Docker socket is root's
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8200/healthz', timeout=2)"]
+      interval: 10s
+      retries: 6
+    networks: [monitoring]
     restart: unless-stopped
 
   docs:   # developer docs (MkDocs), served at /docs/; built from docs/ and each service's OpenAPI files
@@ -160,6 +178,7 @@ networks:
   tester:   # Caddy and tester
   logs:     # Caddy and log viewer
   docs:     # Caddy and docs
+  monitoring:   # Caddy and monitor
   tunnel:   # Cloudflare Tunnel and Caddy
   data:     # Core API and MySQL
   ingest:   # Core API and ingestion worker
@@ -168,3 +187,4 @@ networks:
 volumes:
   db-data:
   caddy-data:
+  monitor-data:   # database dumps from the monitor's emergency stop
