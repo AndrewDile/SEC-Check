@@ -236,7 +236,8 @@ own copy of the data (a scope), so sessions run in parallel and never touch the 
 - **`GET /test/report?session_id=...`:** ends the session and returns its report:
     - `coverage.code`: `covered` and `total` lines inside functions that ran between setup and
       report, summed over every service measured. The Core API's come from V8's precise coverage
-      of its compiled build (`dist/`). The web app's, worker's and notifier's come from their
+      of its compiled build (`dist/`), leaving out its own measuring (`coverage.js`, and
+      `testing.js`: `/test/*` and session expiry). The web app's, worker's and notifier's come from their
       `line_coverage.py`, through `POST /coverage/snapshot` at setup and `GET /coverage` at
       report. It counts only lines that requests run: answering `/coverage`, the Docker health
       checks and the worker's polling add none, but the catch-ups the Core API asks the worker

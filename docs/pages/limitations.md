@@ -114,9 +114,15 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
 - **Coverage is shared with other traffic.** Neither V8 nor `line_coverage.py` can tell one
   client's requests from another's, so overlapping sessions and real users count too (`basis`
   names the sessions).
-- **The Core API's coverage counts its own measuring.** V8 counts the whole process, so the
-  Core API's `/test/setup` and `/test/report` code and its timers (session expiry, retries) count.
-  The Python services leave out their `/coverage` answers, health checks and the worker's polling.
+- **The Core API's total grows with its uptime.** V8 only reports a function once it's compiled,
+  and Node compiles lazily, so a function nothing has called yet may be missing from the total.
+  The same build and suite reported 928 lines in its first run and 953 in its second. Compare
+  `covered` across runs; the percentage overstates coverage, most on a freshly started process.
+- **The Core API's coverage is by file.** It leaves out `coverage.js` and `testing.js`, but V8
+  counts the rest of the process: the retry timers and the session code in `mysql.ts`
+  (`createSession`) count when they run, and code that only runs at startup (migrations, the
+  pool) is in the total but can never be covered. The Python services leave out their
+  `/coverage` answers, health checks and the worker's polling.
 - **Sessions don't reach the worker.** Test sessions never send it dependencies, and its polling
   doesn't count, so a cross-team run shows it at or near zero.
 - **The run's total leaves out some tests.** The unit, database and tester self-tests import the

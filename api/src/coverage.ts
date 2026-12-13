@@ -27,7 +27,14 @@ if (enabled) {
     .then(() => inspector.post('Profiler.startPreciseCoverage', { callCount: true, detailed: true }));
 }
 
-const ours = (url: string) => url.startsWith('file:') && url.includes('/dist/') && !url.includes('/node_modules/');
+// The measuring itself is left out (this file, and testing.ts: /test/*, session expiry), as the Python services
+// leave out their /coverage answers
+const MEASURING = ['/dist/coverage.js', '/dist/testing.js'];
+const ours = (url: string) =>
+  url.startsWith('file:') &&
+  url.includes('/dist/') &&
+  !url.includes('/node_modules/') &&
+  !MEASURING.some((f) => url.endsWith(f));
 
 async function take() {
   if (!enabled) return;
