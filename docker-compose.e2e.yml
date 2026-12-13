@@ -45,3 +45,18 @@ services:
     depends_on:
       mailpit:
         condition: service_healthy
+
+  # The monitor on the test stack, in dry run with a 1% limit so it "fires" at once: the e2e tests
+  # (monitor/tests/test_e2e.py) read what it would have stopped, and nothing is stopped.
+  monitor:
+    environment:
+      MONITOR_DRY_RUN: "true"
+      MONITOR_THRESHOLD_PERCENT: "1"
+      MONITOR_INTERVAL_SECONDS: "1"
+      MONITOR_SUSTAINED_SAMPLES: "2"
+
+  # A login for /monitor/ (and /logs/): user e2e, password e2e-password. .env.example has none.
+  caddy:
+    environment:
+      LOGS_USER: e2e
+      LOGS_PASSWORD_HASH: "$$2a$$14$$72waCNq3DL/3o4En4IFa5untilx5FHYl6R.koy.XlU/ayu0DzR90O"

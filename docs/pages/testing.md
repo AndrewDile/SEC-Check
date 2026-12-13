@@ -5,7 +5,8 @@
 | Suite | Where | Count | Needs |
 |---|---|---|---|
 | Tester self-tests | `tester/tests/` | 35 | Nothing. Runs against the tester's own mock system |
-| Monitor unit tests | `monitor/tests/` | 18 | Nothing. Docker, `/proc` and the disk are faked |
+| Monitor unit tests | `monitor/tests/test_monitor.py` | 18 | Nothing. Docker, `/proc` and the disk are faked |
+| Monitor end-to-end tests | `monitor/tests/test_e2e.py` | 5 | The test stack with the monitor in dry run at a 1% limit (`docker-compose.e2e.yml`), through Caddy's test login. Skips unless `E2E_MONITOR_URL` is set. `./test.sh` also stops the web app at the very end and checks Caddy's 503 page |
 | Core API calendar tests | `api/test/calendar.test.ts` | 2 | Nothing |
 | Core API Form 8-K tests | `api/test/form8k.test.ts` | 2 | Nothing |
 | Core API coverage report tests | `api/test/coverage.test.ts` | 2 | Nothing |
