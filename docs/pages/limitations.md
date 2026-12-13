@@ -22,7 +22,11 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
     - **`X-User` is taken on trust.** Any caller can name any existing user, so the audit log's
       `actor` is only as reliable as the caller.
 - **No authorization for decisions in the Core API.** Anyone can mark an incident material or
-  reverse it (with a note). Only the web app checks `decision_teams`.- **Test session limits are per IP.** `/test/setup` is capped at `MAX_TEST_SESSIONS` active
+  reverse it (with a note). Only the web app checks `decision_teams`.
+- **No permission levels.** Every user can do everything, including creating and removing teams
+  and calling `/reset`. Adding roles would change `/system`'s behavior, so it needs the pod's
+  agreement; it's left as future work.
+- **Test session limits are per IP.** `/test/setup` is capped at `MAX_TEST_SESSIONS` active
   sessions and `SETUPS_PER_MINUTE` per client IP, which slows abuse but doesn't stop someone
   from filling the active sessions.
 - **HTTPS ends at Cloudflare.** Cloudflare decrypts every request before forwarding it through

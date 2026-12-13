@@ -78,7 +78,7 @@ paths:
     get:
       tags: [Health]
       operationId: health
-      summary: Liveness
+      summary: Health
       description: Answers 200 when the database answers too.
       responses:
         '200':
