@@ -14,10 +14,6 @@ LOG_FILE=${TMPDIR:-/tmp}/sec-check-test-compose.log
 
 # Throwaway secrets for a throwaway stack. The API tests need its DB credentials and tokens too.
 set -a; . ./.env.example; set +a
-# A throwaway login for /logs and /dashboard, so the UI tests can open the dashboard. .env.example
-# leaves it empty, which locks both. The hash is of the password below (caddy hash-password).
-export LOGS_USER=ci LOGS_PASSWORD=ci-logs-password
-export LOGS_PASSWORD_HASH='$2a$14$A6Tt7rwOdErFUJcltuxx5.PyrkAeMm67OR0v4XFyv8tJM9QrDthMO'
 DC="docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.e2e.yml"
 E2E_SERVICES="ingestion-worker notification-service feed-mock mailpit monitor"
 
@@ -62,7 +58,8 @@ uv run python -m unittest discover -s notification_service/tests -t .
 # needs its system libraries).
 UI="uv run --no-project --with-requirements ui_tests/requirements.txt"
 $UI python -m playwright install ${CI:+--with-deps} chromium
-WEB_URL=http://localhost:$HTTP_PORT CORE_URL=$SYSTEM $UI python -m unittest discover -s ui_tests -v
+# LOGS_USER and LOGS_PASSWORD are the test login in docker-compose.e2e.yml, which lets the dashboard tests in
+WEB_URL=http://localhost:$HTTP_PORT CORE_URL=$SYSTEM LOGS_USER=e2e LOGS_PASSWORD=e2e-password $UI python -m unittest discover -s ui_tests -v
 
 # The worker and notifier would report incidents into the real data the tests above use. The
 # cross-team suite runs in its own test session, so they can be up for it. --no-deps, so the api

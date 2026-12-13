@@ -52,8 +52,8 @@ The steps:
 2. Runs the tester self-tests, the worker and notifier unit tests, then `npm test` in `api/` against
    `http://localhost:18080/system` and the database on `127.0.0.1:13306`, then the web app's UI tests
    (`ui_tests/`) through Caddy, after installing Chromium. Those wipe the real data before each test,
-   so they run before the worker and notifier start. `./test.sh` gives the stack a throwaway
-   `/logs` login, so the dashboard tests don't skip.
+   so they run before the worker and notifier start. They use the stack's test login
+   (`docker-compose.e2e.yml`), so the dashboard tests don't skip.
 3. Runs `tester/run_tests.py http://caddy/system --tester http://localhost:18080/tester`, which
    exits nonzero unless all 72 tests pass.
 4. Starts the worker, notifier, mock feeds and Mailpit, and runs `test_e2e.py` against them. It runs last
