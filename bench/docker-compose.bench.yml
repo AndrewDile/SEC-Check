@@ -8,13 +8,15 @@ services:
       WORKER_URL: ""
       NOTIFIER_URL: ""
       WEB_APP_INTERNAL_URL: ""
+      SETUPS_PER_MINUTE: 1000   # every latency round starts a session
     restart: "no"
 
   db:
     # Stats are recalculated only by the benchmark's ANALYZE, so query plans don't change mid-run
-    # The history keeps one row per statement, which is what the benchmark counts
+    # The history keeps one row per statement, which is what the benchmark counts. Not waiting for the
+    # disk on every commit keeps its noise out of the timings.
     command: >-
-      --disable-log-bin --innodb-stats-auto-recalc=OFF
+      --disable-log-bin --innodb-stats-auto-recalc=OFF --innodb-flush-log-at-trx-commit=2
       --performance-schema-consumer-events-statements-history-long=ON
       --performance-schema-events-statements-history-long-size=10000
     restart: "no"
