@@ -51,6 +51,7 @@ nav:
       - Ingestion worker: services/ingestion-worker.md
       - Notification service: services/notification-service.md
       - Tester: services/tester.md
+      - Monitor: services/monitor.md
   - Testing: testing.md
   - Benchmarking: benchmarking.md
   - Architecture verification: verification.md

@@ -48,6 +48,7 @@ curl -sf -X POST "$SYSTEM/test/setup" -H 'content-type: application/json' \
   -d '{"session_id": "ci-total"}' >/dev/null
 
 (cd tester && python3 -m unittest discover -s tests)
+(cd monitor && python3 -m unittest discover -s tests)
 uv run python -m unittest discover -s ingestion_worker/tests -t .
 uv run python -m unittest discover -s notification_service/tests -t .
 (cd api && API_URL=$SYSTEM DB_HOST=127.0.0.1 DB_PORT=$DB_HOST_PORT npm test)

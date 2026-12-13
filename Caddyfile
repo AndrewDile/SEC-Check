@@ -37,6 +37,13 @@
 			header_up X-Dashboard-User {http.auth.user.id}
 		}
 	}
+	# The monitor's status, behind the same login as /logs
+	handle_path /monitor/* {
+		basic_auth {
+			{$LOGS_USER} {$LOGS_PASSWORD_HASH}
+		}
+		reverse_proxy monitor:8200
+	}
 	redir /docs /docs/
 	handle_path /docs/* {
 		reverse_proxy docs:80
@@ -49,5 +56,11 @@
 	}
 	handle {
 		reverse_proxy web_app:8000
+	}
+	# After the monitor stops the stack, Caddy stays up and says why instead of a bare 502
+	handle_errors {
+		@down expression {err.status_code} in [502, 503, 504]
+		respond @down "SEC-Check is stopped: the server was close to running out of memory or disk. An operator has to start it again." 503
+		respond "{err.status_code} {err.status_text}" {err.status_code}
 	}
 }

@@ -16,6 +16,7 @@ services:
   db: { port: 3306, published: ["127.0.0.1:${DB_HOST_PORT:-3306}:3306"] }   # local tools only
   ingestion-worker: { port: 8002 }
   notification-service: { port: 8001 }
+  monitor: { port: 8200 }   # host and container memory and disk watchdog; stops the stack near the limits
 
 connections:
   # Caddy routes (Caddyfile)
@@ -24,6 +25,7 @@ connections:
   - { from: caddy, to: tester, why: "/tester/*" }
   - { from: caddy, to: logs, why: "/logs*, behind basic_auth" }
   - { from: caddy, to: docs, why: "/docs/*" }
+  - { from: caddy, to: monitor, why: "/monitor/*, behind basic_auth" }
   - { from: tunnel, to: caddy, why: "public HTTPS traffic from Cloudflare" }
 
   - { from: web_app, to: api, why: "Core API calls; no credentials" }

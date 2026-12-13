@@ -5,6 +5,7 @@
 | Suite | Where | Count | Needs |
 |---|---|---|---|
 | Tester self-tests | `tester/tests/` | 35 | Nothing. Runs against the tester's own mock system |
+| Monitor unit tests | `monitor/tests/` | 18 | Nothing. Docker, `/proc` and the disk are faked |
 | Core API calendar tests | `api/test/calendar.test.ts` | 2 | Nothing |
 | Core API Form 8-K tests | `api/test/form8k.test.ts` | 2 | Nothing |
 | Core API coverage report tests | `api/test/coverage.test.ts` | 2 | Nothing |

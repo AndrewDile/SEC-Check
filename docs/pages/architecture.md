@@ -16,6 +16,7 @@ flowchart LR
         caddy -- "/logs/*" --> logs[logs :8080]
         caddy -- "/dashboard*" --> web
         caddy -- "/docs/*" --> docs[docs :80]
+        caddy -- "/monitor/*" --> monitor[monitor :8200]
         web --> api
         tester -- "target_url" --> caddy
         api --> db[(db :3306)]
@@ -27,7 +28,7 @@ flowchart LR
     worker --> feeds([CISA KEV, SEC EDGAR])
 ```
 
-The Core API is the hub. The other services never call each other: each one talks only to the
+The Core API is the hub. The other services never call each other (the monitor calls nobody: it reads the host and the Docker socket, and only Caddy calls it): each one talks only to the
 Core API, and it calls back the services that need to hear about changes.
 
 ## Routing (`Caddyfile`)
@@ -44,6 +45,7 @@ Tunnel to `caddy:80` (see [Operations](operations.md#public-address)).
 | `/tester/*` | `tester:8100` | Yes | The tester's routes are at its root |
 | `/logs*` | `logs:8080` | No | Dozzle runs with `DOZZLE_BASE=/logs`, so it expects the prefix. Behind `basic_auth` |
 | `/dashboard*` | `web_app:8000` | No | The web app's dashboard: latency, and the test mode switch. Behind the same `basic_auth` as `/logs`; Caddy then names the signed-in user in `X-Dashboard-User`, and the web app answers 404 without it |
+| `/monitor/*` | `monitor:8200` | Yes | The [monitor](services/monitor.md)'s status. Behind the same `basic_auth` as `/logs` |
 | `/docs` | none | n/a | Redirects to `/docs/` |
 | `/docs/*` | `docs:80` | Yes | Static files; the site uses relative links |
 | everything else | `web_app:8000` | n/a | The web app links to absolute paths (`/app/`, `/webapp/v1/...`), so it keeps the root |
@@ -63,6 +65,7 @@ Containers can reach only the containers they share a Docker network with, and
 | `tester` | `caddy`, `tester` |
 | `logs` | `caddy`, `logs` |
 | `docs` | `caddy`, `docs` |
+| `monitoring` | `caddy`, `monitor` |
 | `tunnel` | `caddy`, `tunnel` |
 | `data` | `api`, `db` |
 | `ingest` | `api`, `ingestion-worker` |

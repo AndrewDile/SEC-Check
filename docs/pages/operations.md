@@ -102,6 +102,23 @@ neither:**
 
 After changing them, run `sudo docker compose up -d caddy`.
 
+## Low memory or disk
+
+The [monitor](services/monitor.md) checks the host every 30 seconds. When memory or the disk under
+`/var/lib/docker` has been at 95% or more for three samples in a row, it dumps the database if
+there's room, then stops every container but Caddy, the tunnel and itself, the database last.
+The site then answers `503` with a short explanation.
+
+To start again, free the space (`sudo docker builder prune`, `docker image prune`, or add disk),
+then:
+
+```bash
+docker compose up -d
+```
+
+The monitor re-arms itself once usage is under the limit. Dumps are in the `monitor-data` volume;
+see [Monitor](services/monitor.md#database-dump).
+
 ## What each service logs
 
 | Service | Logs |
@@ -111,6 +128,7 @@ After changing them, run `sudo docker compose up -d caddy`.
 | Ingestion worker | Events per poll, new incidents, failures (Python `logging`, timestamped) |
 | Notification service | Every message sent through the `log` channel, retries, delivery summary |
 | Tester | Session start and finish, crashes |
+| Monitor | One line per sample (memory and disk %), and the whole shutdown if it happens |
 | Caddy | Startup and errors only. Access logging is off |
 
 ## Docs
