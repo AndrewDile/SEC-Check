@@ -5,6 +5,7 @@ import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDa
 import { addBusinessDays, FILING_BUSINESS_DAYS, newYorkDate } from '../calendar.js';
 import { maskAddress } from '../contacts.js';
 import { current } from '../context.js';
+import { currentDbTime } from '../metrics.js';
 import {
   type AuditEntry,
   type Contact,
@@ -47,6 +48,29 @@ const INCIDENT_COLUMNS: Record<string, string> = {
 };
 
 type Conn = Pool | PoolConnection;
+
+const elapsedMs = (start: bigint) => Number(process.hrtime.bigint() - start) / 1e6;
+
+// Counts each statement's time against the request that ran it, for its log line (metrics.ts)
+function timed<C extends Conn>(c: C): C {
+  for (const name of ['query', 'beginTransaction', 'commit', 'rollback'] as const) {
+    const run = (c as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[name];
+    if (!run) continue; // a Pool has only query
+    (c as unknown as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+      const start = process.hrtime.bigint();
+      try {
+        return await run.apply(c, args);
+      } finally {
+        const t = currentDbTime();
+        if (t) {
+          t.queries++;
+          t.ms += elapsedMs(start);
+        }
+      }
+    };
+  }
+  return c;
+}
 
 const code = (e: unknown) => (e as { code?: string }).code;
 const pick = (o: object, keys: string[]) => Object.fromEntries(keys.map((k) => [k, (o as Record<string, unknown>)[k]]));
@@ -97,7 +121,9 @@ function toEntry(r: RowDataPacket): AuditEntry {
 }
 
 export class MySqlDb implements Database {
-  constructor(private pool: Pool) {}
+  constructor(private pool: Pool) {
+    timed(pool);
+  }
 
   // For /health: throws if MySQL can't be reached
   async ping() {
@@ -141,7 +167,7 @@ export class MySqlDb implements Database {
   }
 
   private async txOnce<T>(fn: (c: PoolConnection) => Promise<T>): Promise<T> {
-    const c = await this.pool.getConnection();
+    const c = timed(await this.pool.getConnection());
     try {
       await c.beginTransaction();
       const result = await fn(c);
@@ -160,7 +186,10 @@ export class MySqlDb implements Database {
 
   private async audit(c: Conn, incidentId: string | undefined, eventType: string, payload: unknown) {
     const { scope, actor } = current();
+    const start = process.hrtime.bigint();
     const [head] = await this.rows(c, 'SELECT seq, hash FROM audit_head WHERE scope_id = ? FOR UPDATE', [scope]);
+    const t = currentDbTime();
+    if (t) t.lockMs += elapsedMs(start); // mostly waiting for other requests' audit() to commit
     const seq = Number(head.seq) + 1;
     const occurredAt = new Date();
     const payloadJson = JSON.stringify(payload ?? {});

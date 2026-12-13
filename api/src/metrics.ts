@@ -1,6 +1,17 @@
 // Request timing: one JSON log line per request (see the logs at /logs/), and per test session a summary of
 // each operation (path + Method) for its /test/report.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type express from 'express';
+
+// Time a request spent in MySQL (counted in db/mysql.ts), for its log line. lockMs is the wait for audit_head's
+// lock, also part of ms
+export interface DbTime {
+  queries: number;
+  ms: number;
+  lockMs: number;
+}
+const dbTime = new AsyncLocalStorage<DbTime>();
+export const currentDbTime = () => dbTime.getStore();
 
 const METHODS = new Set([
   'NEW',
@@ -54,6 +65,7 @@ export function endSession(id: string) {
 export function requestMetrics(sessionHeaders: string[]): express.RequestHandler {
   return (req, res, next) => {
     const start = process.hrtime.bigint();
+    const db: DbTime = { queries: 0, ms: 0, lockMs: 0 };
     res.on('finish', () => {
       const ms = Number(process.hrtime.bigint() - start) / 1e6;
       const body = req.body ?? {};
@@ -67,6 +79,9 @@ export function requestMetrics(sessionHeaders: string[]): express.RequestHandler
           operation,
           status: res.statusCode,
           ms: round(ms),
+          db_queries: db.queries,
+          db_ms: round(db.ms),
+          audit_lock_ms: round(db.lockMs),
           ...(session && { session: session.slice(0, 255) }),
           ...(req.get('x-user') && { user: req.get('x-user')!.slice(0, 64) }),
         }),
@@ -78,6 +93,6 @@ export function requestMetrics(sessionHeaders: string[]): express.RequestHandler
       if (s.ms.length < MAX_SAMPLES) s.ms.push(ms);
       if (res.statusCode >= 400) s.errors++;
     });
-    next();
+    dbTime.run(db, next);
   };
 }

@@ -301,8 +301,11 @@ The token also sets the audit log's actor: `ingestion-worker` or `notification-s
 ## Observability
 
 Every request writes one JSON line to stdout (see the log viewer at `/logs/`):
-`{"at", "operation", "status", "ms", "session"?, "user"?}`. `operation` is the route and `Method`,
-e.g. `/incidents NEW`.
+`{"at", "operation", "status", "ms", "db_queries", "db_ms", "audit_lock_ms", "session"?, "user"?}`.
+`operation` is the route and `Method`, e.g. `/incidents NEW`. `db_queries` and `db_ms` count the
+statements the request ran in MySQL (transaction begin and commit included) and their time.
+`audit_lock_ms`, part of `db_ms`, is the wait for the audit chain's head (`audit_head ... FOR
+UPDATE`): one at a time per scope, so under load it shows how long requests queue for the chain.
 
 ## Configuration
 
