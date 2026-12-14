@@ -16,6 +16,7 @@ LOG_FILE=${TMPDIR:-/tmp}/sec-check-test-compose.log
 set -a; . ./.env.example; set +a
 DC="docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.e2e.yml"
 E2E_SERVICES="ingestion-worker notification-service feed-mock mailpit monitor"
+COV=.coverage-ci   # unit test coverage reports, removed at the end
 
 if [ -n "$($DC ps -aq)" ]; then
   echo "A sec-check-test stack already exists: another ./test.sh is running, or one was killed." >&2
@@ -32,6 +33,7 @@ cleanup() {
     echo "Container logs: $LOG_FILE" >&2
     if [ -n "${CI:-}" ]; then cat "$LOG_FILE"; fi
   fi
+  rm -rf "$COV"
   $DC down -v --remove-orphans >/dev/null 2>&1 || echo "Couldn't remove the sec-check-test stack." >&2
   exit "$status"
 }
@@ -47,10 +49,19 @@ for _ in {1..30}; do curl -sf "$SYSTEM/health" >/dev/null && break; sleep 1; don
 curl -sf -X POST "$SYSTEM/test/setup" -H 'content-type: application/json' \
   -d '{"session_id": "ci-total"}' >/dev/null
 
+# The worker's and notifier's unit tests import their code, so their coverage is measured here, not
+# in the stack. The Core API's tests reach it mostly over HTTP, so the run's total covers it.
+PYCOV="uv run --with coverage==7.6.10 python -m coverage"
+pycov() {  # name, package
+  $PYCOV run --data-file="$COV/$1" --source="$2" --omit="*/tests/*,*/line_coverage.py" \
+    -m unittest discover -s "$2/tests" -t .
+  $PYCOV json -q --data-file="$COV/$1" -o "$COV/$1.json"
+}
+mkdir -p "$COV"
 (cd tester && python3 -m unittest discover -s tests)
 (cd monitor && python3 -m unittest discover -s tests)
-uv run python -m unittest discover -s ingestion_worker/tests -t .
-uv run python -m unittest discover -s notification_service/tests -t .
+pycov worker ingestion_worker
+pycov notifier notification_service
 (cd api && API_URL=$SYSTEM DB_HOST=127.0.0.1 DB_PORT=$DB_HOST_PORT npm test)
 
 # The web app's browser and API tests, through Caddy. They wipe the real data before each test, so
@@ -76,21 +87,40 @@ E2E_SYSTEM_URL=$SYSTEM E2E_MAILPIT_URL=http://localhost:$MAILPIT_PORT \
 E2E_MONITOR_URL=http://localhost:$HTTP_PORT/monitor \
   python3 -m unittest monitor.tests.test_e2e -v
 
-# Close the coverage window: print the run's total, and add it to the CI job summary
-python3 - "$SYSTEM" <<'EOF'
-import json, os, sys, urllib.request
+# Close the coverage window: print the run's total and the unit tests', and add them to the CI job summary
+python3 - "$SYSTEM" "$COV" <<'EOF'
+import json, os, re, sys, urllib.request
 
 coverage = json.load(urllib.request.urlopen(sys.argv[1] + "/test/report?session_id=ci-total"))["coverage"]
+# code counts only the Core API; basis lists every service measured, so sum them for the run's total
+names = "Core API|web app|ingestion worker|notification service"
+found = [(int(c), int(t)) for c, t in re.findall(r"\b(?:%s) (\d+)/(\d+)" % names, coverage["code"]["basis"])]
+coverage["services"] = {
+    "covered": sum(c for c, _ in found) if found else None,
+    "total": sum(t for _, t in found) if found else None,
+    "basis": "Lines of every service measured, summed from code's basis",
+}
 rows = []
-for key in ("component", "code"):
+for key in ("component", "code", "services"):
     m = coverage[key]
     shown = "null" if m["covered"] is None else "%d/%d" % (m["covered"], m["total"])
     print("Total coverage %-11s %s   %s" % (key + ":", shown, m["basis"]))
     rows.append("| %s | %s | %s |" % (key, shown, m["basis"].replace("|", "\\|")))
+
+# Separate from the total: coverage.py counts statements, and these ran outside the stack
+cov = sys.argv[2]
+unit = []
+for name, f in (("ingestion worker", "worker"), ("notification service", "notifier")):
+    t = json.load(open("%s/%s.json" % (cov, f)))["totals"]
+    unit.append((name, t["covered_lines"], t["num_statements"], "coverage.py, statements"))
+for name, covered, total, basis in unit:
+    print("Unit test coverage %-21s %d/%d   %s" % (name + ":", covered, total, basis))
 if os.environ.get("GITHUB_STEP_SUMMARY"):
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
         head = "## Coverage of the whole run\n\n| Coverage | Covered | Basis |\n|---|---|---|\n"
         f.write(head + "\n".join(rows) + "\n")
+        f.write("\n## Unit test coverage\n\n| Service | Covered | Basis |\n|---|---|---|\n")
+        f.write("\n".join("| %s | %d/%d | %s |" % u for u in unit) + "\n")
 EOF
 
 # Last, because it breaks the site: with the web app stopped Caddy has nothing to proxy to, and

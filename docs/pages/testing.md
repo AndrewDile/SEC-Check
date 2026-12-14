@@ -4,14 +4,14 @@
 
 | Suite | Where | Count | Needs |
 |---|---|---|---|
-| Tester self-tests | `tester/tests/` | 35 | Nothing. Runs against the tester's own mock system |
+| Tester self-tests | `tester/tests/` | 37 | Nothing. Runs against the tester's own mock system |
 | Monitor unit tests | `monitor/tests/test_monitor.py` | 18 | Nothing. Docker, `/proc` and the disk are faked |
 | Monitor end-to-end tests | `monitor/tests/test_e2e.py` | 5 | The test stack with the monitor in dry run at a 1% limit (`docker-compose.e2e.yml`), through Caddy's test login. Skips unless `E2E_MONITOR_URL` is set. `./test.sh` also stops the web app at the very end and checks Caddy's 503 page |
 | Core API calendar tests | `api/test/calendar.test.ts` | 2 | Nothing |
 | Core API Form 8-K tests | `api/test/form8k.test.ts` | 2 | Nothing |
-| Core API coverage report tests | `api/test/coverage.test.ts` | 2 | Nothing |
-| Core API database tests | `api/test/db.test.ts` | 31 | A MySQL it can wipe. Skips unless `DB_USER` is set |
-| Core API HTTP tests | `api/test/api.test.ts` | 50 | A running Core API, wiped through `/reset`. Skips unless `API_URL` is set. The `/ingest` tests also need `INGEST_CORE_API_TOKEN` |
+| Core API coverage report tests | `api/test/coverage.test.ts` | 3 | Nothing |
+| Core API database tests | `api/test/db.test.ts` | 32 | A MySQL it can wipe. Skips unless `DB_USER` is set |
+| Core API HTTP tests | `api/test/api.test.ts` | 58 | A running Core API, wiped through `/reset`. Skips unless `API_URL` is set. The `/ingest` tests also need `INGEST_CORE_API_TOKEN` |
 | Worker unit tests | `ingestion_worker/tests/test_matching.py`, `test_worker.py` | 31 | Nothing. The Core API and feeds are faked |
 | Notifier unit tests | `notification_service/tests/` | 22 | Nothing. The Core API, SMTP and the Slack and Teams webhooks are faked |
 | Worker and notifier end-to-end tests | `ingestion_worker/tests/test_e2e.py` | 6 | The whole stack with the worker and notifier, reading `mock_feeds.py` and emailing [Mailpit](https://mailpit.axllent.org/), a fake mail server (`docker-compose.e2e.yml`). Skips unless `E2E_SYSTEM_URL` is set; the email test also needs `E2E_MAILPIT_URL` |
@@ -63,16 +63,21 @@ The steps:
 
 Only lines that requests run count, in all four services: not health checks, the worker's polling,
 or answering `/coverage` (see [Core API](services/core-api.md#cross-team-testing-endpoints)).
-There are two measures, and CI shows both in the job summary:
+There are three measures, and CI shows them in the job summary:
 
 - **The cross-team suite's report:** what its one session reached. It calls only `/system`, and
-  the notifier hears only of incidents the worker reports, so the web app, worker and notifier
-  show as not reached.
+  the notifier hears only of incidents the worker reports, so the worker and notifier show as not
+  reached. Its `coverage.code` counts only the Core API, which serves the project API; `basis`
+  lists the other services' lines without counting them.
 - **The run's total:** a test session called `ci-total` that no request joins, open from step 1
-  to step 4, so it counts every suite that calls the stack: the API tests, the UI tests, the
-  cross-team suite and the end-to-end tests. The worker and notifier start after it opens; they count from when
-  they started. It doesn't include the tests that import the code directly (the unit, database and
-  tester self-tests). The UI tests call the stack, so they count too.
+  to the end, so it counts every suite that calls the stack: the API tests, the UI tests, the
+  cross-team suite and the end-to-end tests. The worker and notifier start after it opens; they count
+  from when they started. `./test.sh` prints its `code` (the Core API) and `services`, every
+  service's lines summed from `basis`.
+- **Unit test coverage:** the worker's and notifier's unit tests import their code and run outside
+  the stack, so coverage.py measures them separately (statements), shown apart from the run's
+  total since it counts lines differently. The Core API's tests reach it mostly over HTTP, so the
+  run's total already covers them.
 
 The web app's coverage also comes from the UI tests' own report: they print it at the end, with
 the same measuring through their own test session (see `ui_tests/README.md`).

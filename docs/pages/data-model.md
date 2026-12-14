@@ -98,6 +98,7 @@ erDiagram
 | `business_calendar` | `day` | Days the SEC is closed besides weekends (US federal holidays, as observed), 2026 and 2027 |
 | `test_sessions` | `scope_id` | One row per cross-team test session: its `session_id`, when it started, ended and was purged, and its stored report |
 | `schema_migrations` | `name` | The migrations already applied |
+| `purge_tokens` | `connection_id` | The connection running a purge, while it runs; the append-only triggers allow deletes only from it |
 
 All times are UTC, stored as `DATETIME(3)`.
 
@@ -141,8 +142,9 @@ hash = SHA-256(prev_hash + JSON([seq, occurred_at, incident_id, event_type, payl
 `actor` is left out of the hash when it's `NULL`, so entries from before Phase 4 still verify.
 The chain starts from 64 zeros. Each append locks its scope's `audit_head` row, so concurrent
 writers queue up. Triggers block `UPDATE` on `audit_log`. They block `DELETE` too, unless the
-connection has set `@seccheck_purge`, which only `/reset` and the purge of ended test sessions
-do.
+connection's ID is in `purge_tokens`, which only `/reset` and the purge of ended test sessions add,
+inside their transaction (migration 007). Until then the triggers checked a user variable,
+`@seccheck_purge`, and a new connection could still delete.
 
 `/logs` returns an incident's audit entries as `Audit_Entries`. `MySqlDb.verifyAuditChain()`
 re-hashes a scope's chain and reports the first broken `seq`; no endpoint calls it yet.

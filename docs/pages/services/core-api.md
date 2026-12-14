@@ -219,7 +219,9 @@ data; this is on the list for the pod (see [Known limitations](../limitations.md
 
 ### `GET /health`
 
-Always `{"status": "ok"}`. It doesn't check the database.
+`{"status": "ok"}` once `SELECT 1` answers. When the database can't be reached, it and every
+other route but `/test/*` answer 503 `{"Error": "TIMEOUT", "Message": "The database is
+unavailable; try again shortly."}`.
 
 ## Cross-team testing endpoints
 
@@ -235,8 +237,12 @@ own copy of the data (a scope), so sessions run in parallel and never touch the 
 - **Requests in the session** send `X-Session-ID: <session_id>`.
 - **`GET /test/report?session_id=...`:** ends the session and returns its report:
     - `coverage.code`: `covered` and `total` lines inside functions that ran between setup and
-      report, summed over every service measured. The Core API's come from V8's precise coverage
-      of its compiled build (`dist/`). The web app's, worker's and notifier's come from their
+      report, counting only the Core API: it serves the project API, and a session reaches the
+      others only behind it (the web app through the test-mode gate, the worker and notifier not
+      at all). `basis` still gives every service's lines, under "Also measured, not counted";
+      `./test.sh` sums them for the run's total. The Core API's come from V8's precise coverage
+      of its compiled build (`dist/`), leaving out its own measuring (`coverage.js`, and
+      `testing.js`: `/test/*` and session expiry). The web app's, worker's and notifier's come from their
       `line_coverage.py`, through `POST /coverage/snapshot` at setup and `GET /coverage` at
       report. It counts only lines that requests run: answering `/coverage`, the Docker health
       checks and the worker's polling add none, but the catch-ups the Core API asks the worker
@@ -295,8 +301,11 @@ The token also sets the audit log's actor: `ingestion-worker` or `notification-s
 ## Observability
 
 Every request writes one JSON line to stdout (see the log viewer at `/logs/`):
-`{"at", "operation", "status", "ms", "session"?, "user"?}`. `operation` is the route and `Method`,
-e.g. `/incidents NEW`.
+`{"at", "operation", "status", "ms", "db_queries", "db_ms", "audit_lock_ms", "session"?, "user"?}`.
+`operation` is the route and `Method`, e.g. `/incidents NEW`. `db_queries` and `db_ms` count the
+statements the request ran in MySQL (transaction begin and commit included) and their time.
+`audit_lock_ms`, part of `db_ms`, is the wait for the audit chain's head (`audit_head ... FOR
+UPDATE`): one at a time per scope, so under load it shows how long requests queue for the chain.
 
 ## Configuration
 

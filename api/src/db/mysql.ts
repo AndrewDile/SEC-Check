@@ -5,6 +5,7 @@ import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDa
 import { addBusinessDays, FILING_BUSINESS_DAYS, newYorkDate } from '../calendar.js';
 import { maskAddress } from '../contacts.js';
 import { current } from '../context.js';
+import { currentDbTime } from '../metrics.js';
 import {
   type AuditEntry,
   type Contact,
@@ -47,6 +48,29 @@ const INCIDENT_COLUMNS: Record<string, string> = {
 };
 
 type Conn = Pool | PoolConnection;
+
+const elapsedMs = (start: bigint) => Number(process.hrtime.bigint() - start) / 1e6;
+
+// Counts each statement's time against the request that ran it, for its log line (metrics.ts)
+function timed<C extends Conn>(c: C): C {
+  for (const name of ['query', 'beginTransaction', 'commit', 'rollback'] as const) {
+    const run = (c as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[name];
+    if (!run) continue; // a Pool has only query
+    (c as unknown as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+      const start = process.hrtime.bigint();
+      try {
+        return await run.apply(c, args);
+      } finally {
+        const t = currentDbTime();
+        if (t) {
+          t.queries++;
+          t.ms += elapsedMs(start);
+        }
+      }
+    };
+  }
+  return c;
+}
 
 const code = (e: unknown) => (e as { code?: string }).code;
 const pick = (o: object, keys: string[]) => Object.fromEntries(keys.map((k) => [k, (o as Record<string, unknown>)[k]]));
@@ -97,7 +121,14 @@ function toEntry(r: RowDataPacket): AuditEntry {
 }
 
 export class MySqlDb implements Database {
-  constructor(private pool: Pool) {}
+  constructor(private pool: Pool) {
+    timed(pool);
+  }
+
+  // For /health: throws if MySQL can't be reached
+  async ping() {
+    await this.pool.query('SELECT 1');
+  }
 
   static fromEnv() {
     return new MySqlDb(
@@ -136,7 +167,7 @@ export class MySqlDb implements Database {
   }
 
   private async txOnce<T>(fn: (c: PoolConnection) => Promise<T>): Promise<T> {
-    const c = await this.pool.getConnection();
+    const c = timed(await this.pool.getConnection());
     try {
       await c.beginTransaction();
       const result = await fn(c);
@@ -155,7 +186,10 @@ export class MySqlDb implements Database {
 
   private async audit(c: Conn, incidentId: string | undefined, eventType: string, payload: unknown) {
     const { scope, actor } = current();
+    const start = process.hrtime.bigint();
     const [head] = await this.rows(c, 'SELECT seq, hash FROM audit_head WHERE scope_id = ? FOR UPDATE', [scope]);
+    const t = currentDbTime();
+    if (t) t.lockMs += elapsedMs(start); // mostly waiting for other requests' audit() to commit
     const seq = Number(head.seq) + 1;
     const occurredAt = new Date();
     const payloadJson = JSON.stringify(payload ?? {});
@@ -268,14 +302,12 @@ export class MySqlDb implements Database {
     await c.query('INSERT INTO audit_head (scope_id, seq, hash) VALUES (?, 0, ?)', [scope, GENESIS]);
   }
 
-  // Deletes a scope's rows; the append-only triggers allow it only while @seccheck_purge is set
+  // Deletes a scope's rows; the append-only triggers allow it only from a connection in purge_tokens.
+  // Called inside a transaction, so a failed purge rolls its token back too.
   private async purge(c: PoolConnection, scope: number) {
-    await c.query('SET @seccheck_purge = 1');
-    try {
-      for (const table of SCOPED_TABLES) await c.query(`DELETE FROM ${table} WHERE scope_id = ?`, [scope]);
-    } finally {
-      await c.query('SET @seccheck_purge = NULL');
-    }
+    await c.query('INSERT INTO purge_tokens VALUES (CONNECTION_ID())');
+    for (const table of SCOPED_TABLES) await c.query(`DELETE FROM ${table} WHERE scope_id = ?`, [scope]);
+    await c.query('DELETE FROM purge_tokens WHERE connection_id = CONNECTION_ID()');
   }
 
   // /incidents

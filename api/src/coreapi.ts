@@ -29,7 +29,8 @@ app.set('trust proxy', 'loopback, uniquelocal'); // Caddy, so req.ip is the clie
 app.use(requestMetrics(SESSION_HEADERS));
 app.use(express.json());
 
-app.get('/health', (_req, res) => {
+app.get('/health', async (_req, res) => {
+  await db.ping();
   res.json({ status: 'ok' });
 });
 
@@ -516,6 +517,16 @@ app.post('/reset', async (req, res) => {
 
 app.use(servicesRouter(db));
 
+// mysql2's error codes when it can't reach MySQL
+const DB_DOWN = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'PROTOCOL_CONNECTION_LOST',
+]);
+
 app.use(((err, req, res, _next) => {
   if (req.path.startsWith('/test/')) {
     if (err?.type === 'entity.parse.failed') return testError(res, 400, 'Body is not valid JSON.');
@@ -524,6 +535,10 @@ app.use(((err, req, res, _next) => {
   }
   if (err instanceof DbError)
     return res.status(err.type === 'TIMEOUT' ? 504 : 400).json({ Error: err.type, Message: err.message });
+  if (DB_DOWN.has(err?.code)) {
+    console.error(`database unavailable: ${err.code}`);
+    return res.status(503).json({ Error: 'TIMEOUT', Message: 'The database is unavailable; try again shortly.' });
+  }
   if (err?.type === 'entity.parse.failed')
     return res.status(400).json({ Error: 'INVALID_DATA', Message: 'Body is not valid JSON.' });
   console.error(err);

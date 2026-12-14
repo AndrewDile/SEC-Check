@@ -23,6 +23,9 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
       `actor` is only as reliable as the caller.
 - **No authorization for decisions in the Core API.** Anyone can mark an incident material or
   reverse it (with a note). Only the web app checks `decision_teams`.
+- **No permission levels.** Every user can do everything, including creating and removing teams
+  and calling `/reset`. Adding roles would change `/system`'s behavior, so it needs the pod's
+  agreement; it's left as future work.
 - **Test session limits are per IP.** `/test/setup` is capped at `MAX_TEST_SESSIONS` active
   sessions and `SETUPS_PER_MINUTE` per client IP, which slows abuse but doesn't stop someone
   from filling the active sessions.
@@ -56,6 +59,10 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
   entries, but `verifyAuditChain()` has no endpoint, and entries not tied to an incident (teams,
   users, dependencies, `LIST` calls) can't be read through the API.
 - **`/reset` erases the audit history** of the data it wipes.
+- **The append-only triggers trust the database account.** The Core API uses one MySQL account,
+  which can add itself to `purge_tokens` or drop the triggers, so anyone with its password can
+  change the history. Enforcing it would need a separate account that can't delete or alter those
+  tables, with purges done by one that can.
 - **Only one company.** Every dependency belongs to `company_id: "default"`.
 - **The web app's teams and users come from its settings.** The Core API stores teams, users and
   members, but the web app on `main` still reads its own `settings.json`, so a user added only in
@@ -114,9 +121,15 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
 - **Coverage is shared with other traffic.** Neither V8 nor `line_coverage.py` can tell one
   client's requests from another's, so overlapping sessions and real users count too (`basis`
   names the sessions).
-- **The Core API's coverage counts its own measuring.** V8 counts the whole process, so the
-  Core API's `/test/setup` and `/test/report` code and its timers (session expiry, retries) count.
-  The Python services leave out their `/coverage` answers, health checks and the worker's polling.
+- **The Core API's total grows with its uptime.** V8 only reports a function once it's compiled,
+  and Node compiles lazily, so a function nothing has called yet may be missing from the total.
+  The same build and suite reported 928 lines in its first run and 953 in its second. Compare
+  `covered` across runs; the percentage overstates coverage, most on a freshly started process.
+- **The Core API's coverage is by file.** It leaves out `coverage.js` and `testing.js`, but V8
+  counts the rest of the process: the retry timers and the session code in `mysql.ts`
+  (`createSession`) count when they run, and code that only runs at startup (migrations, the
+  pool) is in the total but can never be covered. The Python services leave out their
+  `/coverage` answers, health checks and the worker's polling.
 - **Sessions don't reach the worker.** Test sessions never send it dependencies, and its polling
   doesn't count, so a cross-team run shows it at or near zero.
 - **The run's total leaves out some tests.** The unit, database and tester self-tests import the
@@ -170,7 +183,6 @@ These are the known limitations of SEC-Check as delivered, grouped by area.
 ## Operations
 
 - **The health checks don't look far.**
-    - The Core API's `/health` doesn't check the database.
     - The worker has no health endpoint; its Docker health check only connects to its port.
     - The Core API, Caddy, tester, log viewer and docs have no Docker health checks.
 - **Limited observability.**
