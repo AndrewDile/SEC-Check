@@ -62,7 +62,7 @@ Python services use [ruff](https://docs.astral.sh/ruff/) (needs [uv](https://doc
 ## Tests
 
 `./test.sh` starts a throwaway stack (without the ingestion worker and notifier), then runs the tester, monitor, worker and notifier unit tests,
-the API and database tests (`api/test/`), and the cross-team suite, then the worker and notifier end-to-end tests against mock feeds. The stack
+the API and database tests (`api/test/`), the web app's browser tests (`ui_tests/`), and the cross-team suite, then the worker and notifier end-to-end tests against mock feeds. The stack
 is its own compose project with a fresh database and `.env.example`'s settings, and it's removed after every run, so your dev stack and its
 data aren't touched. CI runs it after lint and format pass, and deploys `main` only if it passes.
 

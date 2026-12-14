@@ -16,11 +16,11 @@
 | Notifier unit tests | `notification_service/tests/` | 22 | Nothing. The Core API, SMTP and the Slack and Teams webhooks are faked |
 | Worker and notifier end-to-end tests | `ingestion_worker/tests/test_e2e.py` | 6 | The whole stack with the worker and notifier, reading `mock_feeds.py` and emailing [Mailpit](https://mailpit.axllent.org/), a fake mail server (`docker-compose.e2e.yml`). Skips unless `E2E_SYSTEM_URL` is set; the email test also needs `E2E_MAILPIT_URL` |
 | Cross-team suite | `tester/secheck_tester/suite.py` | 72 | The whole stack. Run through the tester against `/system` |
-| Web app UI and API tests | `ui_tests/` | 126 | The whole stack, through Caddy, and Playwright. Run by hand, not in CI. Prints the web app's code coverage at the end (see `ui_tests/README.md`) |
+| Web app UI and API tests | `ui_tests/` | 126 | The whole stack, through Caddy, and Playwright. Run by `./test.sh` (so CI runs them), or by hand. Prints the web app's code coverage at the end (see `ui_tests/README.md`) |
 
 **Not covered by any test in this repo:**
 
-- **Web app:** only by the UI tests above, which aren't part of `./test.sh` or CI. The pod's
+- **Web app:** only by the UI tests above (through the browser and its API), with no unit tests. The pod's
   `Web Dev/` folder has its older tests (a mock Core API and unit tests).
 - **Ingestion worker and notification service:** only the code above. The feed parsers, EDGAR's
   filtering, the `log` channel and the notifier's report to the Core API have no unit tests.
@@ -50,7 +50,10 @@ The steps:
     - **Started anyway:** Caddy's dependencies (web app, log viewer, docs) start too. Building
       the docs this way also checks their links.
 2. Runs the tester self-tests, the worker and notifier unit tests, then `npm test` in `api/` against
-   `http://localhost:18080/system` and the database on `127.0.0.1:13306`.
+   `http://localhost:18080/system` and the database on `127.0.0.1:13306`, then the web app's UI tests
+   (`ui_tests/`) through Caddy, after installing Chromium. Those wipe the real data before each test,
+   so they run before the worker and notifier start. They use the stack's test login
+   (`docker-compose.e2e.yml`), so the dashboard tests don't skip.
 3. Runs `tester/run_tests.py http://caddy/system --tester http://localhost:18080/tester`, which
    exits nonzero unless all 72 tests pass.
 4. Starts the worker, notifier, mock feeds and Mailpit, and runs `test_e2e.py` against them. It runs last
@@ -66,12 +69,12 @@ There are two measures, and CI shows both in the job summary:
   the notifier hears only of incidents the worker reports, so the web app, worker and notifier
   show as not reached.
 - **The run's total:** a test session called `ci-total` that no request joins, open from step 1
-  to step 6, so it counts every suite that calls the stack: the API tests, the cross-team suite
-  and the end-to-end tests. The worker and notifier start after it opens; they count from when
+  to step 4, so it counts every suite that calls the stack: the API tests, the UI tests, the
+  cross-team suite and the end-to-end tests. The worker and notifier start after it opens; they count from when
   they started. It doesn't include the tests that import the code directly (the unit, database and
-  tester self-tests), and nothing in CI uses the web app, so it shows as not reached.
+  tester self-tests). The UI tests call the stack, so they count too.
 
-The web app's coverage comes from the UI tests instead: run by hand, they print it at the end, with
+The web app's coverage also comes from the UI tests' own report: they print it at the end, with
 the same measuring through their own test session (see `ui_tests/README.md`).
 
 ## Performance

@@ -53,6 +53,14 @@ uv run python -m unittest discover -s ingestion_worker/tests -t .
 uv run python -m unittest discover -s notification_service/tests -t .
 (cd api && API_URL=$SYSTEM DB_HOST=127.0.0.1 DB_PORT=$DB_HOST_PORT npm test)
 
+# The web app's browser and API tests, through Caddy. They wipe the real data before each test, so
+# they run here, before the worker and notifier start. Chromium is installed on first use (CI also
+# needs its system libraries).
+UI="uv run --no-project --with-requirements ui_tests/requirements.txt"
+$UI python -m playwright install ${CI:+--with-deps} chromium
+# LOGS_USER and LOGS_PASSWORD are the test login in docker-compose.e2e.yml, which lets the dashboard tests in
+WEB_URL=http://localhost:$HTTP_PORT CORE_URL=$SYSTEM LOGS_USER=e2e LOGS_PASSWORD=e2e-password $UI python -m unittest discover -s ui_tests -v
+
 # The worker and notifier would report incidents into the real data the tests above use. The
 # cross-team suite runs in its own test session, so they can be up for it. --no-deps, so the api
 # isn't rebuilt and recreated, which would end the ci-total session.
