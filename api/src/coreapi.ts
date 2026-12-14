@@ -518,7 +518,14 @@ app.post('/reset', async (req, res) => {
 app.use(servicesRouter(db));
 
 // mysql2's error codes when it can't reach MySQL
-const DB_DOWN = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNRESET', 'PROTOCOL_CONNECTION_LOST']);
+const DB_DOWN = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'PROTOCOL_CONNECTION_LOST',
+]);
 
 app.use(((err, req, res, _next) => {
   if (req.path.startsWith('/test/')) {
