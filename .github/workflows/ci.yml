@@ -69,8 +69,6 @@ jobs:
           cache-dependency-path: api/package-lock.json
       - run: npm ci
         working-directory: api
-      # The browser tests' Chromium and the system libraries it needs
-      - run: uv run --no-project --with-requirements ui_tests/requirements.txt python -m playwright install --with-deps chromium
       # Reads .env.example, and prints the container logs itself if it fails (CI is set)
       - run: ./test.sh
 

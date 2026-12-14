@@ -64,6 +64,14 @@ pycov worker ingestion_worker
 pycov notifier notification_service
 (cd api && API_URL=$SYSTEM DB_HOST=127.0.0.1 DB_PORT=$DB_HOST_PORT npm test)
 
+# The web app's browser and API tests, through Caddy. They wipe the real data before each test, so
+# they run here, before the worker and notifier start. Chromium is installed on first use (CI also
+# needs its system libraries).
+UI="uv run --no-project --with-requirements ui_tests/requirements.txt"
+$UI python -m playwright install ${CI:+--with-deps} chromium
+# LOGS_USER and LOGS_PASSWORD are the test login in docker-compose.e2e.yml, which lets the dashboard tests in
+WEB_URL=http://localhost:$HTTP_PORT CORE_URL=$SYSTEM LOGS_USER=e2e LOGS_PASSWORD=e2e-password $UI python -m unittest discover -s ui_tests -v
+
 # The worker and notifier would report incidents into the real data the tests above use. The
 # cross-team suite runs in its own test session, so they can be up for it. --no-deps, so the api
 # isn't rebuilt and recreated, which would end the ci-total session.
@@ -78,13 +86,6 @@ E2E_SYSTEM_URL=$SYSTEM E2E_MAILPIT_URL=http://localhost:$MAILPIT_PORT \
 # The monitor, in dry run, through Caddy's login
 E2E_MONITOR_URL=http://localhost:$HTTP_PORT/monitor \
   python3 -m unittest monitor.tests.test_e2e -v
-
-# The web app's browser tests; each resets the real data first. UI_TESTS=off skips them.
-if [ "${UI_TESTS:-on}" != off ]; then
-  UI="uv run --no-project --with-requirements ui_tests/requirements.txt python"
-  $UI -m playwright install chromium >/dev/null
-  WEB_URL=http://localhost:$HTTP_PORT CORE_URL=$SYSTEM UI_COVERAGE=off $UI -m unittest discover -s ui_tests
-fi
 
 # Close the coverage window: print the run's total and the unit tests', and add them to the CI job summary
 python3 - "$SYSTEM" "$COV" <<'EOF'

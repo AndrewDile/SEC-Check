@@ -434,5 +434,7 @@ class ResetDatabaseButton(DashboardContext):
         button.click()  # unticked: no teams at all
         self.dash.get_by_test_id("reset-teams").uncheck()
         self.dash.get_by_test_id("reset-confirm-yes").click()
+        # Opening the box clears the status, so wait for the new result before reading the teams
+        expect(status).to_contain_text("Database reset by")
         expect(status).not_to_contain_text("Sample teams")
         self.assertEqual(self.core.ok("/teams", {"Method": "LIST"})["Team_List"], [])
